@@ -12,30 +12,26 @@ import (
 	"time"
 )
 
-const defaultBaseURL = "https://messaging-service.co.tz"
-
 // Client sends messages through the NextSMS single-text endpoint.
 type Client struct {
 	token    string
 	senderID string
-	baseURL  string
+	url      string
 	http     *http.Client
 }
 
-func NewClient(token, senderID, baseURL string) *Client {
-	if baseURL == "" {
-		baseURL = defaultBaseURL
-	}
+// NewClient takes the full send endpoint URL, which comes from the environment.
+func NewClient(token, senderID, url string) *Client {
 	return &Client{
 		token:    token,
 		senderID: senderID,
-		baseURL:  strings.TrimRight(baseURL, "/"),
+		url:      strings.TrimSpace(url),
 		http:     &http.Client{Timeout: 20 * time.Second},
 	}
 }
 
 func (c *Client) Enabled() bool {
-	return c != nil && c.token != "" && c.senderID != ""
+	return c != nil && c.token != "" && c.senderID != "" && c.url != ""
 }
 
 // Send delivers one message and returns the provider's raw response body.
@@ -51,7 +47,7 @@ func (c *Client) Send(to, text, reference string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	request, err := http.NewRequest(http.MethodPost, c.baseURL+"/api/sms/v2/text/single", bytes.NewReader(body))
+	request, err := http.NewRequest(http.MethodPost, c.url, bytes.NewReader(body))
 	if err != nil {
 		return "", err
 	}

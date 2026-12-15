@@ -4821,7 +4821,7 @@ function App() {
             <form className="panel form-panel" onSubmit={sendNotice}>
               <h2>Send notice</h2>
               {!smsEnabled && (
-                <p className="form-error">SMS is not configured. Set NEXTSMS_API_TOKEN and NEXTSMS_SENDER_ID on the server.</p>
+                <p className="form-error">SMS is not configured. Set NEXTSMS_URL, NEXTSMS_API_TOKEN and NEXTSMS_SENDER_ID on the server.</p>
               )}
               <label>
                 Building

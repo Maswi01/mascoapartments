@@ -33,7 +33,7 @@ func main() {
 	service := buildings.NewMySQLService(database)
 	handler := buildings.NewHandler(service)
 
-	smsService, err := sms.NewService(database, sms.NewClient(os.Getenv("NEXTSMS_API_TOKEN"), os.Getenv("NEXTSMS_SENDER_ID"), os.Getenv("NEXTSMS_BASE_URL")), envInt("SMS_REMINDER_HOUR", 8))
+	smsService, err := sms.NewService(database, sms.NewClient(os.Getenv("NEXTSMS_API_TOKEN"), os.Getenv("NEXTSMS_SENDER_ID"), os.Getenv("NEXTSMS_URL")), envInt("SMS_REMINDER_HOUR", 8))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func main() {
 			}
 		}()
 	} else {
-		log.Print("SMS disabled: set NEXTSMS_API_TOKEN and NEXTSMS_SENDER_ID to enable")
+		log.Print("SMS disabled: set NEXTSMS_URL, NEXTSMS_API_TOKEN and NEXTSMS_SENDER_ID to enable")
 	}
 
 	mux := http.NewServeMux()
