@@ -38,6 +38,11 @@ func NewMySQLService(db *sql.DB) *MySQLService {
 		WHERE NOT EXISTS (SELECT 1 FROM floors f WHERE f.building_id = b.id AND f.name = 'Ground Floor')`); err != nil {
 		log.Printf("backfill ground floors: %v", err)
 	}
+	if _, err := db.Exec(`INSERT INTO floors (building_id, name, description, created_at, updated_at)
+		SELECT b.id, 'Basement', '', NOW(), NOW() FROM buildings b
+		WHERE NOT EXISTS (SELECT 1 FROM floors f WHERE f.building_id = b.id AND f.name = 'Basement')`); err != nil {
+		log.Printf("backfill basements: %v", err)
+	}
 	return &MySQLService{db: db}
 }
 
@@ -61,10 +66,13 @@ func (s *MySQLService) CreateBuilding(building Building) (*Building, error) {
 		_ = tx.Rollback()
 		return nil, fmt.Errorf("read building id: %w", err)
 	}
-	for floorNumber := 0; floorNumber <= building.Floors; floorNumber++ {
-		floorName := "Ground Floor"
-		if floorNumber > 0 {
-			floorName = fmt.Sprintf("Floor %d", floorNumber)
+	for floorNumber := -1; floorNumber <= building.Floors; floorNumber++ {
+		floorName := fmt.Sprintf("Floor %d", floorNumber)
+		switch floorNumber {
+		case -1:
+			floorName = "Basement"
+		case 0:
+			floorName = "Ground Floor"
 		}
 		if _, err := tx.Exec(`INSERT INTO floors (building_id, name, description, created_at, updated_at) VALUES (?, ?, '', ?, ?)`, building.ID, floorName, building.CreatedAt, building.UpdatedAt); err != nil {
 			_ = tx.Rollback()
@@ -125,7 +133,7 @@ func (s *MySQLService) ListFloorsByBuilding(buildingID uint64) []*Floor {
 		query += ` WHERE building_id = ?`
 		args = append(args, buildingID)
 	}
-	query += ` ORDER BY building_id, name <> 'Ground Floor', id`
+	query += ` ORDER BY building_id, CASE name WHEN 'Basement' THEN 0 WHEN 'Ground Floor' THEN 1 ELSE 2 END, id`
 	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return []*Floor{}

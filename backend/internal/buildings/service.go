@@ -54,11 +54,14 @@ func (s *Service) CreateBuilding(b Building) (*Building, error) {
 	}
 
 	s.buildings[b.ID] = &b
-	for floorNumber := 0; floorNumber <= b.Floors; floorNumber++ {
+	for floorNumber := -1; floorNumber <= b.Floors; floorNumber++ {
 		floorID := uint64(len(s.floors) + 1)
-		floorName := "Ground Floor"
-		if floorNumber > 0 {
-			floorName = fmt.Sprintf("Floor %d", floorNumber)
+		floorName := fmt.Sprintf("Floor %d", floorNumber)
+		switch floorNumber {
+		case -1:
+			floorName = "Basement"
+		case 0:
+			floorName = "Ground Floor"
 		}
 		s.floors[floorID] = &Floor{ID: floorID, BuildingID: b.ID, Name: floorName}
 	}
