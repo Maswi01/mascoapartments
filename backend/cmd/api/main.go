@@ -66,6 +66,8 @@ func main() {
 	mux.Handle("DELETE /api/v1/auth/roles/{role}/permissions/{permission}", adminOnly(revokeRolePermissionHandler(authService)))
 	mux.Handle("PATCH /api/v1/auth/users/{id}/status", adminOnly(updateUserStatusHandler(authService)))
 	mux.Handle("GET /api/v1/sms/logs", adminOnly(smsLogsHandler(smsService)))
+	mux.Handle("GET /api/v1/sms/settings", adminOnly(smsSettingsHandler(smsService)))
+	mux.Handle("PUT /api/v1/sms/settings", adminOnly(smsSaveSettingsHandler(smsService)))
 	mux.Handle("GET /api/v1/sms/templates", adminOnly(smsTemplatesHandler(smsService)))
 	mux.Handle("PUT /api/v1/sms/templates/{kind}", adminOnly(smsSaveTemplateHandler(smsService)))
 	mux.Handle("POST /api/v1/sms/notices", adminOnly(smsNoticeHandler(smsService)))
@@ -165,6 +167,28 @@ func smsLogsHandler(smsService *sms.Service) http.HandlerFunc {
 		}
 		writer.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(writer).Encode(map[string]interface{}{"data": logs, "enabled": smsService.Enabled()})
+	}
+}
+
+func smsSettingsHandler(smsService *sms.Service) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(writer).Encode(smsService.GetSettings())
+	}
+}
+
+func smsSaveSettingsHandler(smsService *sms.Service) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		var settings sms.Settings
+		if err := json.NewDecoder(request.Body).Decode(&settings); err != nil {
+			writeAuthError(writer, http.StatusBadRequest, "invalid settings payload")
+			return
+		}
+		if err := smsService.SaveSettings(settings); err != nil {
+			writeAuthError(writer, http.StatusBadRequest, err.Error())
+			return
+		}
+		writer.WriteHeader(http.StatusNoContent)
 	}
 }
 

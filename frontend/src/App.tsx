@@ -335,6 +335,7 @@ function App() {
   const [smsLogs, setSmsLogs] = useState<SmsLog[]>([]);
   const [smsEnabled, setSmsEnabled] = useState(true);
   const [noticeForm, setNoticeForm] = useState({ building_id: "", tenant_ids: [] as string[], message: "" });
+  const [smsSettings, setSmsSettings] = useState({ auto_enabled: false, start_date: "" });
   const [smsTemplates, setSmsTemplates] = useState<SmsTemplate[]>([]);
   const [noticeSending, setNoticeSending] = useState(false);
   const [registrationTab, setRegistrationTab] = useState<"users" | "roles" | "expenses">("users");
@@ -745,6 +746,38 @@ function App() {
     setSmsEnabled(payload.enabled !== false);
   };
 
+  const loadSmsSettings = async () => {
+    const response = await apiFetch("/sms/settings");
+    if (response.ok) setSmsSettings(await response.json());
+  };
+
+  const saveSmsSettings = async (event: FormEvent) => {
+    event.preventDefault();
+    if (smsSettings.auto_enabled) {
+      const confirmation = await Swal.fire({
+        icon: "warning",
+        title: "Turn on automatic messages?",
+        text: smsSettings.start_date
+          ? `Tenants will be texted automatically for invoices and contracts created from ${smsSettings.start_date}.`
+          : "No start date is set, so existing invoices and contracts will also be texted.",
+        showCancelButton: true,
+        confirmButtonText: "Turn on",
+        confirmButtonColor: "#0b2a66",
+      });
+      if (!confirmation.isConfirmed) return;
+    }
+    const response = await apiFetch("/sms/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(smsSettings),
+    });
+    if (!response.ok) {
+      await showRequestError(response, "Could not save settings.");
+      return;
+    }
+    void showSuccess("Settings saved");
+  };
+
   const loadSmsTemplates = async () => {
     const response = await apiFetch("/sms/templates");
     if (!response.ok) return;
@@ -756,6 +789,7 @@ function App() {
     if (view === "sms") {
       void loadSmsLogs();
       void loadSmsTemplates();
+      void loadSmsSettings();
     }
   }, [view]);
 
@@ -4818,6 +4852,34 @@ function App() {
 
         {view === "sms" && (
           <div className="panel-grid">
+            <form className="panel form-panel" onSubmit={saveSmsSettings}>
+              <h2>Automatic messages</h2>
+              <p className="statement-meta">
+                Receipts, rent reminders and lease-expiry notices. They are off by default so old records are never texted by mistake.
+              </p>
+              <label>
+                <span>
+                  <input
+                    type="checkbox"
+                    name="auto_enabled"
+                    checked={smsSettings.auto_enabled}
+                    onChange={(event) => setSmsSettings((current) => ({ ...current, auto_enabled: event.target.checked }))}
+                  />{" "}
+                  Send automatic messages
+                </span>
+              </label>
+              <label>
+                Only for invoices and contracts created on or after
+                <input
+                  type="date"
+                  name="start_date"
+                  value={smsSettings.start_date}
+                  onChange={(event) => setSmsSettings((current) => ({ ...current, start_date: event.target.value }))}
+                />
+                <small>Leave empty to include everything, including old records.</small>
+              </label>
+              <button className="primary-button" type="submit">Save</button>
+            </form>
             <form className="panel form-panel" onSubmit={sendNotice}>
               <h2>Send notice</h2>
               {!smsEnabled && (
@@ -4880,7 +4942,7 @@ function App() {
               </p>
             </form>
             <div className="panel">
-              <h2>Automatic messages</h2>
+              <h2>Automatic message wording</h2>
               <p className="statement-meta">
                 Write these in any language. Put the placeholders in curly braces and they are filled in automatically. Clear a message and save to restore the default.
               </p>

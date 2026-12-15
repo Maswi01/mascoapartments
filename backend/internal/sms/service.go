@@ -65,6 +65,12 @@ func NewService(db *sql.DB, client *Client, reminderHour int) (*Service, error) 
 	)`); err != nil {
 		return nil, fmt.Errorf("ensure sms_templates table: %w", err)
 	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS sms_settings (
+		name VARCHAR(40) PRIMARY KEY,
+		value VARCHAR(100) NOT NULL
+	)`); err != nil {
+		return nil, fmt.Errorf("ensure sms_settings table: %w", err)
+	}
 	if reminderHour < 0 || reminderHour > 23 {
 		reminderHour = 8
 	}
@@ -123,9 +129,56 @@ func money(value float64) string {
 	return "TSh " + out.String()
 }
 
+// Settings control the automatic messages. They start switched off so that
+// importing existing contracts and invoices never texts tenants unexpectedly.
+type Settings struct {
+	AutoEnabled bool   `json:"auto_enabled"`
+	StartDate   string `json:"start_date"`
+}
+
+func (s *Service) GetSettings() Settings {
+	settings := Settings{}
+	rows, err := s.db.Query(`SELECT name, value FROM sms_settings`)
+	if err != nil {
+		return settings
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, value string
+		if rows.Scan(&name, &value) != nil {
+			continue
+		}
+		switch name {
+		case "auto_enabled":
+			settings.AutoEnabled = value == "1"
+		case "start_date":
+			settings.StartDate = value
+		}
+	}
+	return settings
+}
+
+func (s *Service) SaveSettings(settings Settings) error {
+	if settings.StartDate != "" {
+		if _, err := time.Parse("2006-01-02", settings.StartDate); err != nil {
+			return errors.New("start date must look like 2026-01-31")
+		}
+	}
+	enabled := "0"
+	if settings.AutoEnabled {
+		enabled = "1"
+	}
+	for name, value := range map[string]string{"auto_enabled": enabled, "start_date": settings.StartDate} {
+		if _, err := s.db.Exec(`INSERT INTO sms_settings (name, value) VALUES (?, ?) ON DUPLICATE KEY UPDATE value = VALUES(value)`, name, value); err != nil {
+			return fmt.Errorf("save sms settings: %w", err)
+		}
+	}
+	return nil
+}
+
 // PaymentReceived texts a receipt for a just-recorded payment.
 func (s *Service) PaymentReceived(paymentID uint64) {
-	if !s.Enabled() {
+	if !s.Enabled() || !s.GetSettings().AutoEnabled {
 		return
 	}
 	var (
@@ -156,7 +209,8 @@ func (s *Service) PaymentReceived(paymentID uint64) {
 
 // RunReminders sends any invoice and contract reminders that are due today.
 func (s *Service) RunReminders() {
-	if !s.Enabled() {
+	settings := s.GetSettings()
+	if !s.Enabled() || !settings.AutoEnabled {
 		return
 	}
 	now := time.Now().In(eastAfrica)
@@ -164,8 +218,8 @@ func (s *Service) RunReminders() {
 		return
 	}
 	today := now.Format("2006-01-02")
-	s.invoiceReminders(today)
-	s.contractReminders(today)
+	s.invoiceReminders(today, settings.StartDate)
+	s.contractReminders(today, settings.StartDate)
 }
 
 // pickOffset matches a reminder step that is reached today or was missed by at
@@ -186,10 +240,19 @@ func dateOnly(value string) string {
 	return value
 }
 
-func (s *Service) invoiceReminders(today string) {
+// startFilter limits reminders to records created on or after the go-live date.
+func startFilter(column, startDate string) (string, []interface{}) {
+	if startDate == "" {
+		return "", nil
+	}
+	return " AND " + column + " >= ?", []interface{}{startDate}
+}
+
+func (s *Service) invoiceReminders(today, startDate string) {
+	filter, extra := startFilter("i.created_at", startDate)
 	rows, err := s.db.Query(`SELECT i.id, i.tenant_id, i.invoice_number, i.amount, DATEDIFF(?, i.due_date), CAST(i.due_date AS CHAR), u.unit_number,
 		COALESCE((SELECT SUM(p.amount) FROM payments p WHERE p.invoice_id = i.id), 0)
-		FROM invoices i JOIN units u ON u.id = i.unit_id WHERE i.status <> 'Paid' AND i.status <> 'Cancelled'`, today)
+		FROM invoices i JOIN units u ON u.id = i.unit_id WHERE i.status <> 'Paid' AND i.status <> 'Cancelled'`+filter, append([]interface{}{today}, extra...)...)
 	if err != nil {
 		log.Printf("sms invoice reminders: %v", err)
 		return
@@ -233,9 +296,10 @@ func (s *Service) invoiceReminders(today string) {
 	}
 }
 
-func (s *Service) contractReminders(today string) {
+func (s *Service) contractReminders(today, startDate string) {
+	filter, extra := startFilter("c.created_at", startDate)
 	rows, err := s.db.Query(`SELECT c.id, c.tenant_id, DATEDIFF(c.end_date, ?), CAST(c.end_date AS CHAR), u.unit_number
-		FROM contracts c JOIN units u ON u.id = c.unit_id WHERE c.status = 'Active' AND c.end_date IS NOT NULL`, today)
+		FROM contracts c JOIN units u ON u.id = c.unit_id WHERE c.status = 'Active' AND c.end_date IS NOT NULL`+filter, append([]interface{}{today}, extra...)...)
 	if err != nil {
 		log.Printf("sms contract reminders: %v", err)
 		return
