@@ -165,12 +165,17 @@ func (s *Service) Authenticate(tokenString string) (*User, error) {
 		return nil, errors.New("invalid access token")
 	}
 	now := time.Now()
-	result, err := s.db.Exec(`UPDATE user_sessions SET last_seen_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND last_seen_at > ?`, now, sessionID, userID, now.Add(-s.idleTimeout))
-	if err != nil {
+	// MySQL reports changed rows, not matched rows, so an UPDATE within the same
+	// second as the last one would look like a miss; check with a SELECT instead.
+	var active int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM user_sessions WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND last_seen_at > ?`, sessionID, userID, now.Add(-s.idleTimeout)).Scan(&active); err != nil {
 		return nil, fmt.Errorf("check session: %w", err)
 	}
-	if affected, _ := result.RowsAffected(); affected == 0 {
+	if active == 0 {
 		return nil, errors.New("session expired")
+	}
+	if _, err := s.db.Exec(`UPDATE user_sessions SET last_seen_at = ? WHERE id = ?`, now, sessionID); err != nil {
+		return nil, fmt.Errorf("refresh session: %w", err)
 	}
 	user := User{SessionID: sessionID}
 	err = s.db.QueryRow(`SELECT id, username, email, full_name FROM users WHERE id = ? AND status = 'Active'`, userID).Scan(&user.ID, &user.Username, &user.Email, &user.FullName)
