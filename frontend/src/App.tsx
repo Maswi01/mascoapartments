@@ -1519,6 +1519,31 @@ function App() {
     void showSuccess("User updated");
   };
 
+  const resetUserPassword = async (user: { id: number; full_name: string }) => {
+    const result = await Swal.fire({
+      title: "Reset password",
+      text: `Set a new password for ${user.full_name}`,
+      input: "password",
+      inputAttributes: { autocomplete: "new-password", minlength: "8" },
+      inputPlaceholder: "New password (min 8 characters)",
+      showCancelButton: true,
+      confirmButtonText: "Reset",
+      inputValidator: (value) =>
+        value.length < 8 ? "Password must be at least 8 characters" : undefined,
+    });
+    if (!result.isConfirmed) return;
+    const response = await apiFetch(`/auth/users/${user.id}/password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ password: result.value }),
+    });
+    if (!response.ok) {
+      await showRequestError(response, "Could not reset password.");
+      return;
+    }
+    void showSuccess("Password reset");
+  };
+
   const assignUserRole = async (userID: number, role: string) => {
     const response = await apiFetch(`/auth/users/${userID}/roles`, {
       method: "POST",
@@ -2812,12 +2837,13 @@ function App() {
                           <th>Status</th>
                           <th>Roles</th>
                           <th>Assign role</th>
+                          <th>Password</th>
                         </tr>
                       </thead>
                       <tbody>
                         {visibleAdminUsers.length === 0 ? (
                           <tr>
-                            <td colSpan={7}>No users match these filters.</td>
+                            <td colSpan={8}>No users match these filters.</td>
                           </tr>
                         ) : (
                           visibleAdminUsers.map((user, index) => (
@@ -2861,6 +2887,15 @@ function App() {
                                     <option key={role}>{role}</option>
                                   ))}
                                 </select>
+                              </td>
+                              <td>
+                                <button
+                                  type="button"
+                                  className="table-link"
+                                  onClick={() => void resetUserPassword(user)}
+                                >
+                                  Reset password
+                                </button>
                               </td>
                             </tr>
                           ))

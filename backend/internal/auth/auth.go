@@ -183,6 +183,24 @@ func (s *Service) ChangePassword(userID uint64, currentPassword string, newPassw
 	return nil
 }
 
+func (s *Service) ResetPassword(userID uint64, newPassword string) error {
+	if len(newPassword) < 8 {
+		return errors.New("new password must be at least 8 characters")
+	}
+	nextHash, err := bcrypt.GenerateFromPassword([]byte(newPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+	result, err := s.db.Exec(`UPDATE users SET password_hash = ? WHERE id = ?`, string(nextHash), userID)
+	if err != nil {
+		return fmt.Errorf("reset password: %w", err)
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return errors.New("user not found")
+	}
+	return nil
+}
+
 func (s *Service) ListUsers() ([]User, error) {
 	rows, err := s.db.Query(`SELECT id, username, email, full_name, status FROM users ORDER BY full_name`)
 	if err != nil {

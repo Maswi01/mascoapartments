@@ -46,6 +46,7 @@ func main() {
 	mux.Handle("POST /api/v1/auth/roles/{role}/permissions", adminOnly(grantRolePermissionHandler(authService)))
 	mux.Handle("DELETE /api/v1/auth/roles/{role}/permissions/{permission}", adminOnly(revokeRolePermissionHandler(authService)))
 	mux.Handle("PATCH /api/v1/auth/users/{id}/status", adminOnly(updateUserStatusHandler(authService)))
+	mux.Handle("POST /api/v1/auth/users/{id}/password", adminOnly(resetPasswordHandler(authService)))
 	mux.Handle("POST /api/v1/auth/users/{id}/roles", adminOnly(assignRoleHandler(authService)))
 	handler.RegisterRoutes(mux)
 
@@ -310,6 +311,28 @@ func updateUserStatusHandler(authService *auth.Service) http.HandlerFunc {
 			return
 		}
 		if err := authService.UpdateUserStatus(id, input.Status); err != nil {
+			writeAuthError(writer, http.StatusBadRequest, err.Error())
+			return
+		}
+		writer.WriteHeader(http.StatusNoContent)
+	}
+}
+
+func resetPasswordHandler(authService *auth.Service) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		id, err := strconv.ParseUint(request.PathValue("id"), 10, 64)
+		if err != nil {
+			writeAuthError(writer, http.StatusBadRequest, "invalid user id")
+			return
+		}
+		var input struct {
+			Password string `json:"password"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&input); err != nil {
+			writeAuthError(writer, http.StatusBadRequest, "invalid password payload")
+			return
+		}
+		if err := authService.ResetPassword(id, input.Password); err != nil {
 			writeAuthError(writer, http.StatusBadRequest, err.Error())
 			return
 		}
