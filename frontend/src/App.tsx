@@ -8,8 +8,8 @@ import {
 } from "react";
 import Swal from "sweetalert2";
 import heroImage from "./assets/masco_building.jpg";
-import docHeader from "./assets/Masco Real Estate Corporate Letterhead.png";
-import logoImage from "./assets/Masco Real Estate Building Logo.png";
+import docHeader from "./assets/masco_letterhead.png";
+import logoImage from "./assets/masco_logo.png";
 import "./App.css";
 
 const apiURL =
