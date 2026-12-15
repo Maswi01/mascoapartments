@@ -340,6 +340,8 @@ function App() {
   const [noticeSending, setNoticeSending] = useState(false);
   const [registrationTab, setRegistrationTab] = useState<"users" | "roles" | "expenses">("users");
   const [registrationNavOpen, setRegistrationNavOpen] = useState(false);
+  const [smsNavOpen, setSmsNavOpen] = useState(false);
+  const [smsTab, setSmsTab] = useState<"notice" | "auto" | "log">("notice");
   const [expenseCategoryForm, setExpenseCategoryForm] = useState(defaultExpenseCategoryForm);
   const [expenseForm, setExpenseForm] = useState(defaultExpenseForm);
   const [userPageMode, setUserPageMode] = useState<"list" | "create">("list");
@@ -2106,6 +2108,7 @@ function App() {
   const showView = (nextView: View) => {
     setFormError("");
     setRegistrationNavOpen(nextView === "registration");
+    setSmsNavOpen(nextView === "sms");
     setReportsNavOpen(nextView === "reports");
     if (nextView === "home") {
       goTo(selectedBuildingID === "hq" ? "/" : "/home");
@@ -2588,12 +2591,50 @@ function App() {
                 </button>
                 {reportsNavOpen && reportLinks}
               </div>
-              <button
-                className={`nav-link ${view === "sms" ? "active" : ""}`}
-                onClick={() => showView("sms")}
-              >
-                SMS
-              </button>
+              <div className="nav-group">
+                <button
+                  className={`nav-link nav-group-toggle ${view === "sms" ? "active" : ""}`}
+                  type="button"
+                  onClick={() => setSmsNavOpen((open) => !open)}
+                >
+                  SMS
+                  <span className={`nav-chevron ${smsNavOpen ? "open" : ""}`}>▾</span>
+                </button>
+                {smsNavOpen && (
+                  <div className="nav-subgroup">
+                    <button
+                      className={`nav-sublink ${view === "sms" && smsTab === "notice" ? "active" : ""}`}
+                      type="button"
+                      onClick={() => {
+                        setSmsTab("notice");
+                        showView("sms");
+                      }}
+                    >
+                      Send notice
+                    </button>
+                    <button
+                      className={`nav-sublink ${view === "sms" && smsTab === "auto" ? "active" : ""}`}
+                      type="button"
+                      onClick={() => {
+                        setSmsTab("auto");
+                        showView("sms");
+                      }}
+                    >
+                      Automatic messages
+                    </button>
+                    <button
+                      className={`nav-sublink ${view === "sms" && smsTab === "log" ? "active" : ""}`}
+                      type="button"
+                      onClick={() => {
+                        setSmsTab("log");
+                        showView("sms");
+                      }}
+                    >
+                      Message log
+                    </button>
+                  </div>
+                )}
+              </div>
             </>
           ) : (
             <>
@@ -4852,6 +4893,8 @@ function App() {
 
         {view === "sms" && (
           <div className="panel-grid">
+            {smsTab === "auto" && (
+              <>
             <form className="panel form-panel" onSubmit={saveSmsSettings}>
               <h2>Automatic messages</h2>
               <p className="statement-meta">
@@ -4880,6 +4923,34 @@ function App() {
               </label>
               <button className="primary-button" type="submit">Save</button>
             </form>
+            <div className="panel">
+              <h2>Automatic message wording</h2>
+              <p className="statement-meta">
+                Write these in any language. Put the placeholders in curly braces and they are filled in automatically. Clear a message and save to restore the default.
+              </p>
+              {smsTemplates.map((template) => (
+                <form
+                  key={`${template.kind}-${template.body}`}
+                  className="form-panel"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const body = new FormData(event.currentTarget).get("body");
+                    void saveSmsTemplate(template, String(body ?? ""));
+                  }}
+                >
+                  <label>
+                    {template.label}
+                    <textarea name="body" rows={3} maxLength={600} defaultValue={template.body} />
+                    <small>Placeholders: {template.placeholders.map((name) => `{${name}}`).join(" ")}</small>
+                  </label>
+                  <button className="secondary-button" type="submit">Save</button>
+                </form>
+              ))}
+            </div>
+              </>
+            )}
+            {smsTab === "notice" && (
+              <>
             <form className="panel form-panel" onSubmit={sendNotice}>
               <h2>Send notice</h2>
               {!smsEnabled && (
@@ -4941,30 +5012,10 @@ function App() {
                 Payment receipts, rent reminders and lease-expiry notices are sent automatically.
               </p>
             </form>
-            <div className="panel">
-              <h2>Automatic message wording</h2>
-              <p className="statement-meta">
-                Write these in any language. Put the placeholders in curly braces and they are filled in automatically. Clear a message and save to restore the default.
-              </p>
-              {smsTemplates.map((template) => (
-                <form
-                  key={`${template.kind}-${template.body}`}
-                  className="form-panel"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const body = new FormData(event.currentTarget).get("body");
-                    void saveSmsTemplate(template, String(body ?? ""));
-                  }}
-                >
-                  <label>
-                    {template.label}
-                    <textarea name="body" rows={3} maxLength={600} defaultValue={template.body} />
-                    <small>Placeholders: {template.placeholders.map((name) => `{${name}}`).join(" ")}</small>
-                  </label>
-                  <button className="secondary-button" type="submit">Save</button>
-                </form>
-              ))}
-            </div>
+              </>
+            )}
+            {smsTab === "log" && (
+              <>
             <div className="panel">
               <div className="section-heading">
                 <h2>Message log</h2>
@@ -4993,6 +5044,8 @@ function App() {
                 </table>
               </div>
             </div>
+              </>
+            )}
           </div>
         )}
 
