@@ -74,3 +74,7 @@
 .unit-table tfoot td { padding: 14px 12px; border-top: 2px solid var(--pine); background: #fff6dc; color: var(--ink); font-weight: 700; }.unit-table tfoot td:nth-child(5) { color: var(--pine); font: 700 15px 'Space Grotesk', sans-serif; }
 
 .invoice-actions button.danger { background: #d9574f; }
+.password-field { position: relative; display: block; }
+.password-field input { width: 100%; box-sizing: border-box; padding-right: 42px; }
+.password-toggle { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
+.password-toggle:hover { color: var(--pine); }

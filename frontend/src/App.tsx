@@ -4,6 +4,7 @@ import {
   useState,
   type ChangeEvent,
   type FormEvent,
+  type InputHTMLAttributes,
 } from "react";
 import Swal from "sweetalert2";
 import heroImage from "./assets/masco_building.jpg";
@@ -259,6 +260,35 @@ type View =
   | "registration"
   | "reports"
   | "settings";
+
+function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <span className="password-field">
+      <input {...props} type={visible ? "text" : "password"} />
+      <button
+        type="button"
+        className="password-toggle"
+        aria-label={visible ? "Hide password" : "Show password"}
+        onClick={() => setVisible((current) => !current)}
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          {visible ? (
+            <>
+              <path d="M17.94 17.94A10.9 10.9 0 0 1 12 20C5 20 1 12 1 12a18.5 18.5 0 0 1 5.06-5.94M9.9 4.24A10.9 10.9 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22" />
+              <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24" />
+            </>
+          ) : (
+            <>
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+              <circle cx="12" cy="12" r="3" />
+            </>
+          )}
+        </svg>
+      </button>
+    </span>
+  );
+}
 
 function App() {
   const [session, setSession] = useState<Session | null>(() => {
@@ -1611,8 +1641,7 @@ function App() {
           </label>
           <label>
             Password
-            <input name="password"
-              type="password"
+            <PasswordInput name="password"
               value={loginForm.password}
               onChange={(event) =>
                 setLoginForm((current) => ({
@@ -2729,8 +2758,7 @@ function App() {
                     </label>
                     <label>
                       Temporary password
-                      <input name="password" autoComplete="new-password"
-                        type="password"
+                      <PasswordInput name="password" autoComplete="new-password"
                         minLength={8}
                         value={newUserForm.password}
                         onChange={(event) =>
@@ -4602,9 +4630,8 @@ function App() {
               <h2>Change password</h2>
               <label>
                 Current password
-                <input
+                <PasswordInput
                   name="current_password"
-                  type="password"
                   value={passwordForm.current_password}
                   onChange={handlePasswordChange}
                   autoComplete="current-password"
@@ -4613,9 +4640,8 @@ function App() {
               </label>
               <label>
                 New password
-                <input
+                <PasswordInput
                   name="new_password"
-                  type="password"
                   value={passwordForm.new_password}
                   onChange={handlePasswordChange}
                   autoComplete="new-password"
@@ -4625,9 +4651,8 @@ function App() {
               </label>
               <label>
                 Confirm new password
-                <input
+                <PasswordInput
                   name="confirm_password"
-                  type="password"
                   value={passwordForm.confirm_password}
                   onChange={handlePasswordChange}
                   autoComplete="new-password"
