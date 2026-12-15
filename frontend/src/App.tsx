@@ -8,8 +8,8 @@ import {
 } from "react";
 import Swal from "sweetalert2";
 import heroImage from "./assets/masco_building.jpg";
-import docHeader from "./assets/MASCO Real Estate Corporate Letterhead.png";
-import logoImage from "./assets/MASCO Real Estate Building Logo.png";
+import docHeader from "./assets/Masco Real Estate Corporate Letterhead.png";
+import logoImage from "./assets/Masco Real Estate Building Logo.png";
 import "./App.css";
 
 const apiURL =
@@ -1289,7 +1289,7 @@ function App() {
     const paid = invoicePaidAmount(invoice.id);
     const balance = Math.max(0, invoice.amount - paid);
     const tenantName = tenant?.full_name || tenant?.company_name || "Unknown tenant";
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHTML(invoice.number)}</title><style>body{max-width:850px;margin:48px auto;font:15px Arial,sans-serif;color:#121c33}h1{margin-bottom:4px}p{color:#66708a}table{width:100%;margin-top:28px;border-collapse:collapse}th,td{padding:12px;border:1px solid #dfe4ee;text-align:left}.totals{margin:26px 0 0 auto;width:320px}.totals div{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #dfe4ee}@media print{body{margin:20px}.print-toolbar{display:none}}.print-toolbar{display:flex;justify-content:flex-end;gap:10px;margin-bottom:16px}.print-toolbar button{border:none;border-radius:6px;padding:10px 22px;background:#0b2a66;color:#fff;font-weight:700;font-size:13px;cursor:pointer}</style></head><body><div class="print-toolbar"><button onclick="window.print()">Print</button></div><img src="${window.location.origin}${docHeader}" alt="MASCO Real Estate" style="display:block;width:100%;max-height:300px;object-fit:contain;margin-bottom:14px"><h1>Invoice ${escapeHTML(invoice.number)}</h1><p>${escapeHTML(tenantName)} · Room ${escapeHTML(unit?.number || "-")}</p><table><tr><th>Period</th><th>Months</th><th>Monthly price</th><th>Issue date</th><th>Status</th></tr><tr><td>${escapeHTML(dateOnly(contract?.start_date || invoice.issue_date))} to ${escapeHTML(dateOnly(contract?.end_date || invoice.due_date))}</td><td>${contract ? contractMonths(contract.start_date, contract.end_date) : 1}</td><td>${escapeHTML(formatAmount(contract?.monthly_rent || invoice.amount))}</td><td>${escapeHTML(dateOnly(invoice.issue_date))}</td><td>${escapeHTML(balance === 0 ? "Paid" : paid > 0 ? "Partially Paid" : invoice.status)}</td></tr></table><div class="totals"><div><span>Total</span><strong>${escapeHTML(formatAmount(invoice.amount))}</strong></div><div><span>Paid</span><strong>${escapeHTML(formatAmount(paid))}</strong></div><div><span>Balance</span><strong>${escapeHTML(formatAmount(balance))}</strong></div></div></body></html>`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHTML(invoice.number)}</title><style>body{max-width:850px;margin:48px auto;font:15px Arial,sans-serif;color:#121c33}h1{margin-bottom:4px}p{color:#66708a}table{width:100%;margin-top:28px;border-collapse:collapse}th,td{padding:12px;border:1px solid #dfe4ee;text-align:left}.totals{margin:26px 0 0 auto;width:320px}.totals div{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #dfe4ee}@media print{body{margin:20px}.print-toolbar{display:none}}.print-toolbar{display:flex;justify-content:flex-end;gap:10px;margin-bottom:16px}.print-toolbar button{border:none;border-radius:6px;padding:10px 22px;background:#0b2a66;color:#fff;font-weight:700;font-size:13px;cursor:pointer}</style></head><body><div class="print-toolbar"><button onclick="window.print()">Print</button></div><img src="${window.location.origin}${docHeader}" alt="Masco Real Estate" style="display:block;width:100%;max-height:300px;object-fit:contain;margin-bottom:14px"><h1>Invoice ${escapeHTML(invoice.number)}</h1><p>${escapeHTML(tenantName)} · Room ${escapeHTML(unit?.number || "-")}</p><table><tr><th>Period</th><th>Months</th><th>Monthly price</th><th>Issue date</th><th>Status</th></tr><tr><td>${escapeHTML(dateOnly(contract?.start_date || invoice.issue_date))} to ${escapeHTML(dateOnly(contract?.end_date || invoice.due_date))}</td><td>${contract ? contractMonths(contract.start_date, contract.end_date) : 1}</td><td>${escapeHTML(formatAmount(contract?.monthly_rent || invoice.amount))}</td><td>${escapeHTML(dateOnly(invoice.issue_date))}</td><td>${escapeHTML(balance === 0 ? "Paid" : paid > 0 ? "Partially Paid" : invoice.status)}</td></tr></table><div class="totals"><div><span>Total</span><strong>${escapeHTML(formatAmount(invoice.amount))}</strong></div><div><span>Paid</span><strong>${escapeHTML(formatAmount(paid))}</strong></div><div><span>Balance</span><strong>${escapeHTML(formatAmount(balance))}</strong></div></div></body></html>`;
     const invoiceURL = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     window.open(invoiceURL, "_blank", "noopener,noreferrer");
   };
@@ -1607,7 +1607,7 @@ function App() {
       <main className="login-shell">
         <section className="login-story">
           <div className="login-brand">
-            <img className="login-logo" src={logoImage} alt="MASCO Real Estate logo" />
+            <img className="login-logo" src={logoImage} alt="Masco Real Estate logo" />
             <span>
               Masco <span>Real Estate</span>
             </span>
@@ -1615,14 +1615,14 @@ function App() {
           <img
             className="login-illustration"
             src={heroImage}
-            alt="MASCO Real Estate"
+            alt="Masco Real Estate"
           />
         </section>
         <form className="login-panel" onSubmit={handleLogin}>
           <div className="login-heading">
             <p className="eyebrow">Welcome back</p>
             <h1>Sign in to your workspace</h1>
-            <p>Use your MASCO Real Estate account to continue.</p>
+            <p>Use your Masco Real Estate account to continue.</p>
           </div>
           <label>
             Username or email
@@ -2072,7 +2072,7 @@ function App() {
   const tableHTML = (headers: string[], rows: string[][], footer?: string[]) =>
     `<table><thead><tr>${headers.map((header) => `<th>${escapeHTML(header)}</th>`).join("")}</tr></thead><tbody>${rows.length ? rows.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`).join("") : `<tr><td colspan="${headers.length}">No data available.</td></tr>`}</tbody>${footer ? `<tfoot><tr>${footer.map((cell) => `<td>${cell}</td>`).join("")}</tr></tfoot>` : ""}</table>`;
   const printDocument = (title: string, innerHTML: string) => {
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHTML(title)}</title><style>*{box-sizing:border-box}body{max-width:960px;margin:28px auto;padding:0 26px;font:14px Arial,Helvetica,sans-serif;color:#121c33}.print-toolbar{display:flex;justify-content:flex-end;gap:10px;margin-bottom:16px}.print-toolbar button{border:none;border-radius:6px;padding:10px 22px;background:#0b2a66;color:#fff;font-weight:700;font-size:13px;cursor:pointer}.doc-header{display:block;width:100%;max-height:300px;object-fit:contain;border-bottom:3px solid #f5a800;padding-bottom:12px;margin-bottom:8px}.doc-title{text-align:center;text-decoration:underline;font-size:20px;font-weight:700;margin:20px 0}.doc-meta{margin:0 0 8px;font-size:14px}.doc-subtle{color:#66708a;font-size:12px}table{width:100%;border-collapse:collapse;margin-top:14px}th,td{padding:10px;border:1px solid #dfe4ee;text-align:left;font-size:13px;vertical-align:top}th{background:#f4f6fa}tfoot td{font-weight:700}.printed-on{margin-top:22px;color:#66708a;font-size:12px}@media print{.print-toolbar{display:none}body{margin:0;max-width:none}}</style></head><body><div class="print-toolbar"><button onclick="window.print()">Print</button></div><img class="doc-header" src="${window.location.origin}${docHeader}" alt="MASCO Real Estate">${innerHTML}<div class="printed-on">Printed on: ${escapeHTML(new Date().toLocaleString())}</div></body></html>`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHTML(title)}</title><style>*{box-sizing:border-box}body{max-width:960px;margin:28px auto;padding:0 26px;font:14px Arial,Helvetica,sans-serif;color:#121c33}.print-toolbar{display:flex;justify-content:flex-end;gap:10px;margin-bottom:16px}.print-toolbar button{border:none;border-radius:6px;padding:10px 22px;background:#0b2a66;color:#fff;font-weight:700;font-size:13px;cursor:pointer}.doc-header{display:block;width:100%;max-height:300px;object-fit:contain;border-bottom:3px solid #f5a800;padding-bottom:12px;margin-bottom:8px}.doc-title{text-align:center;text-decoration:underline;font-size:20px;font-weight:700;margin:20px 0}.doc-meta{margin:0 0 8px;font-size:14px}.doc-subtle{color:#66708a;font-size:12px}table{width:100%;border-collapse:collapse;margin-top:14px}th,td{padding:10px;border:1px solid #dfe4ee;text-align:left;font-size:13px;vertical-align:top}th{background:#f4f6fa}tfoot td{font-weight:700}.printed-on{margin-top:22px;color:#66708a;font-size:12px}@media print{.print-toolbar{display:none}body{margin:0;max-width:none}}</style></head><body><div class="print-toolbar"><button onclick="window.print()">Print</button></div><img class="doc-header" src="${window.location.origin}${docHeader}" alt="Masco Real Estate">${innerHTML}<div class="printed-on">Printed on: ${escapeHTML(new Date().toLocaleString())}</div></body></html>`;
     const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     window.open(url, "_blank", "noopener,noreferrer");
   };
@@ -2274,7 +2274,7 @@ function App() {
     <main className="page-shell">
       <aside className="sidebar">
         <div className="brand">
-          <img className="brand-logo" src={logoImage} alt="MASCO Real Estate logo" />
+          <img className="brand-logo" src={logoImage} alt="Masco Real Estate logo" />
           <span>
             Masco<span className="brand-muted"> Real Estate</span>
           </span>
