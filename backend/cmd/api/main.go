@@ -377,9 +377,23 @@ func healthHandler(writer http.ResponseWriter, request *http.Request) {
 }
 
 func withCORS(next http.Handler) http.Handler {
+	allowed := map[string]bool{}
+	for _, origin := range strings.Split(os.Getenv("FRONTEND_ORIGIN"), ",") {
+		if origin = strings.TrimRight(strings.TrimSpace(origin), "/"); origin != "" {
+			allowed[origin] = true
+		}
+	}
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		writer.Header().Set("Access-Control-Allow-Origin", envOrDefault("FRONTEND_ORIGIN", "http://localhost:5173"))
-		writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		origin := request.Header.Get("Origin")
+		if origin != "" {
+			if !allowed[origin] {
+				writeAuthError(writer, http.StatusForbidden, "origin not allowed")
+				return
+			}
+			writer.Header().Set("Access-Control-Allow-Origin", origin)
+			writer.Header().Add("Vary", "Origin")
+		}
+		writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		writer.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 		if request.Method == http.MethodOptions {
 			writer.WriteHeader(http.StatusNoContent)
