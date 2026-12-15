@@ -6,10 +6,14 @@ import {
   type FormEvent,
 } from "react";
 import Swal from "sweetalert2";
-import heroImage from "./assets/hero.png";
+import heroImage from "./assets/masco_building.jpg";
+import docHeader from "./assets/MASCO Real Estate Corporate Letterhead.png";
+import logoImage from "./assets/MASCO Real Estate Building Logo.png";
 import "./App.css";
 
-const apiURL = import.meta.env.VITE_API_URL ?? "http://localhost:6400/api/v1";
+const apiURL =
+  import.meta.env.VITE_API_URL ??
+  (import.meta.env.DEV ? "http://localhost:6400/api/v1" : "/api/v1");
 
 const formatAmount = (value: string | number) => {
   const raw = String(value).replace(/[^0-9.]/g, "");
@@ -25,6 +29,8 @@ const formatAmount = (value: string | number) => {
 const amountNumber = (value: string) => Number(value.replace(/,/g, "")) || 0;
 
 const dateOnly = (value: string) => value ? value.slice(0, 10) : "";
+
+const localISODate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 
 const contractMonths = (start: string, end: string) => {
   const startDate = new Date(`${dateOnly(start)}T00:00:00`);
@@ -93,6 +99,7 @@ const defaultContractForm = {
   monthly_rent: "0",
   period: "1",
   prepaid_amount: "0",
+  payment_date: new Date().toISOString().slice(0, 10),
   payment_method: "Bank Transfer",
   payment_frequency: "Monthly",
   utility_responsibility: "Tenant pays electricity and water",
@@ -132,6 +139,7 @@ type BuildingRecord = {
   address: string;
   description?: string;
   floors: number;
+  unit_count?: number;
   status: string;
 };
 
@@ -247,6 +255,7 @@ type View =
   | "contracts"
   | "invoices"
   | "payments"
+  | "expenses"
   | "registration"
   | "reports"
   | "settings";
@@ -296,6 +305,7 @@ function App() {
   const [tenantPage, setTenantPage] = useState(1);
   const [tenantPageSize, setTenantPageSize] = useState(10);
   const [editingTenantID, setEditingTenantID] = useState<string | null>(null);
+  const [editingBuildingID, setEditingBuildingID] = useState<string | null>(null);
   const [buildingPageMode, setBuildingPageMode] = useState<"list" | "create">("list");
   const [buildingSearch, setBuildingSearch] = useState("");
   const [buildingStatusFilter, setBuildingStatusFilter] = useState("All");
@@ -310,7 +320,7 @@ function App() {
   const [unitPage, setUnitPage] = useState(1);
   const [unitPageSize, setUnitPageSize] = useState(10);
   const [unitPageMode, setUnitPageMode] = useState<"list" | "create" | "rent">(() =>
-    window.location.pathname === "/units/new" ? "create" : window.location.pathname.includes("/rent") ? "rent" : "list",
+    window.location.pathname === "/rooms/new" || window.location.pathname.startsWith("/rooms/edit/") ? "create" : window.location.pathname.includes("/rent") ? "rent" : "list",
   );
   const [tenantPageMode, setTenantPageMode] = useState<"list" | "create" | "edit" | "invoice">(() =>
     window.location.pathname === "/tenants/new" ? "create" : window.location.pathname === "/tenants/edit" ? "edit" : window.location.pathname.includes("/invoice") ? "invoice" : "list",
@@ -353,6 +363,15 @@ function App() {
   const [reportMode, setReportMode] = useState<ReportMode>("tenants");
   const [reportPage, setReportPage] = useState(1);
   const [reportPageSize, setReportPageSize] = useState(10);
+  const [reportTenantID, setReportTenantID] = useState("");
+  const [reportSearch, setReportSearch] = useState("");
+  const [reportDateFrom, setReportDateFrom] = useState("");
+  const [reportDateTo, setReportDateTo] = useState("");
+  const [expenseEntryMode, setExpenseEntryMode] = useState<"list" | "create">("list");
+  const [expenseEntrySearch, setExpenseEntrySearch] = useState("");
+  const [expenseEntryCategoryFilter, setExpenseEntryCategoryFilter] = useState("All");
+  const [expenseEntryPage, setExpenseEntryPage] = useState(1);
+  const [expenseEntryPageSize, setExpenseEntryPageSize] = useState(10);
   const [view, setView] = useState<View>("home");
   const [selectedBuildingID, setSelectedBuildingID] = useState(
     () => localStorage.getItem("masco-building-id") ?? "hq",
@@ -376,8 +395,8 @@ function App() {
 
   const goTo = (path: string) => {
     window.history.pushState({}, "", path);
-    if (path === "/units/new") setUnitPageMode("create");
-    if (path === "/units") setUnitPageMode("list");
+    if (path === "/rooms/new" || path.startsWith("/rooms/edit/")) setUnitPageMode("create");
+    if (path === "/rooms") setUnitPageMode("list");
     if (path.includes("/rent")) setUnitPageMode("rent");
     if (path === "/tenants/new") setTenantPageMode("create");
     if (path === "/tenants") setTenantPageMode("list");
@@ -392,9 +411,12 @@ function App() {
     if (/^\/invoices\/[^/]+\/payment$/.test(path)) setInvoicePageMode("payment");
     if (path === "/payments") setPaymentPageMode("list");
     if (path === "/payments/new") setPaymentPageMode("create");
+    if (path === "/expenses") setExpenseEntryMode("list");
+    if (path === "/expenses/new") setExpenseEntryMode("create");
     if (path === "/buildings") setBuildingPageMode("list");
-    if (path === "/buildings/new") setBuildingPageMode("create");
-    if (path === "/reports/tenants") { setReportMode("tenants"); setReportPage(1); }
+    if (path === "/buildings/new" || path === "/buildings/edit") setBuildingPageMode("create");
+    if (path === "/reports/tenants") { setReportMode("tenants"); setReportPage(1); setReportTenantID(""); }
+    if (path.startsWith("/reports/tenant-statement/")) { setReportMode("tenants"); setReportPage(1); setReportTenantID(path.split("/").pop() || ""); }
     if (path === "/reports/transactions") { setReportMode("transactions"); setReportPage(1); }
     if (path === "/reports/expenses") { setReportMode("expenses"); setReportPage(1); }
     if (path === "/reports/cash-flow") { setReportMode("cashflow"); setReportPage(1); }
@@ -423,7 +445,7 @@ function App() {
         icon: "info",
         title: "Session expired",
         text: "Please sign in again.",
-        confirmButtonColor: "#133d32",
+        confirmButtonColor: "#0b2a66",
       });
     }
     return response;
@@ -437,7 +459,7 @@ function App() {
       icon: "error",
       title: "Could not complete request",
       text: payload.error ?? fallback,
-      confirmButtonColor: "#133d32",
+      confirmButtonColor: "#0b2a66",
     });
   };
 
@@ -493,7 +515,7 @@ function App() {
         icon: "error",
         title: "Could not load portfolio data",
         text: "Check the API response and database schema. The failed request is available in the browser network panel.",
-        confirmButtonColor: "#133d32",
+        confirmButtonColor: "#0b2a66",
       });
     }
   };
@@ -543,7 +565,7 @@ function App() {
   }, [selectedBuildingID, session]);
 
   useEffect(() => {
-    const match = window.location.pathname.match(/^\/units\/(\d+)\/rent$/);
+    const match = window.location.pathname.match(/^\/rooms\/(\d+)\/rent$/);
     if (!match || units.length === 0) return;
     const unit = units.find((item) => String(item.id) === match[1]);
     if (unit) {
@@ -653,8 +675,8 @@ function App() {
       await Swal.fire({
         icon: "info",
         title: "Tenant cannot be deleted",
-        text: `This tenant has rented unit${rentedUnits.length === 1 ? "" : "s"}: ${rentedUnits.join(", ")}.`,
-        confirmButtonColor: "#133d32",
+        text: `This tenant has rented room${rentedUnits.length === 1 ? "" : "s"}: ${rentedUnits.join(", ")}.`,
+        confirmButtonColor: "#0b2a66",
       });
       return;
     }
@@ -697,13 +719,13 @@ function App() {
   const editUnit = (unit: UnitRecord) => {
     setEditingUnitID(unit.id);
     setUnitRows([{ number: unit.number, floor_id: unit.floor_id ?? "", type: unit.type, description: "", status: unit.status, base_rent: formatAmount(unit.base_rent) }]);
-    goTo(`/units/edit/${unit.id}`);
+    goTo(`/rooms/edit/${unit.id}`);
   };
 
   const rentUnit = (unit: UnitRecord) => {
     setRentUnitID(unit.id);
-    setContractForm((current) => ({ ...current, unit_id: unit.id, contract_type: unit.type, monthly_rent: formatAmount(unit.base_rent), start_date: new Date().toISOString().slice(0, 10), period: "1", prepaid_amount: "0" }));
-    goTo(`/units/${unit.id}/rent`);
+    setContractForm((current) => ({ ...current, unit_id: unit.id, contract_type: unit.type, monthly_rent: formatAmount(unit.base_rent), start_date: new Date().toISOString().slice(0, 10), period: "1", prepaid_amount: "0", payment_date: new Date().toISOString().slice(0, 10) }));
+    goTo(`/rooms/${unit.id}/rent`);
   };
 
   const deleteUnit = async (unit: UnitRecord) => {
@@ -718,11 +740,11 @@ function App() {
     if (!result.isConfirmed) return;
     const response = await apiFetch(`/units/${unit.id}`, { method: "DELETE" });
     if (!response.ok) {
-      await showRequestError(response, "Could not delete unit.");
+      await showRequestError(response, "Could not delete room.");
       return;
     }
     setUnits((current) => current.filter((item) => item.id !== unit.id));
-    void showSuccess("Unit deleted");
+    void showSuccess("Room deleted");
   };
 
   const handleUnitSubmit = async (event: FormEvent) => {
@@ -732,22 +754,22 @@ function App() {
       await Swal.fire({
         icon: "info",
         title: "Choose a building first",
-        text: "Select the building this unit belongs to.",
-        confirmButtonColor: "#133d32",
+        text: "Select the building this room belongs to.",
+        confirmButtonColor: "#0b2a66",
       });
       return;
     }
     if (editingUnitID) {
       const row = unitRows[0];
       const response = await apiFetch(`/units/${editingUnitID}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...row, id: Number(editingUnitID), building_id: Number(effectiveBuildingID), floor_id: Number(row.floor_id) || 0, base_rent: amountNumber(row.base_rent) }) });
-      if (!response.ok) { await showRequestError(response, "Could not update unit."); return; }
+      if (!response.ok) { await showRequestError(response, "Could not update room."); return; }
       const payload = await apiFetch(selectedBuildingID === "hq" ? "/units" : `/buildings/${selectedBuildingID}/units`);
       const data = await payload.json();
       setUnits(data.data ?? []);
       setEditingUnitID(null);
       setUnitRows([{ ...defaultUnitForm }]);
-      goTo("/units");
-      void showSuccess("Unit updated");
+      goTo("/rooms");
+      void showSuccess("Room updated");
       return;
     }
     for (const row of unitRows) {
@@ -764,7 +786,7 @@ function App() {
         },
       );
       if (!response.ok) {
-        await showRequestError(response, "Could not save unit.");
+        await showRequestError(response, "Could not save room.");
         return;
       }
     }
@@ -772,8 +794,8 @@ function App() {
     const data = await payload.json();
     setUnits(data.data ?? []);
     setUnitRows([{ ...defaultUnitForm }]);
-    goTo("/units");
-    void showSuccess("Unit saved");
+    goTo("/rooms");
+    void showSuccess("Room saved");
   };
 
   const handleContractChange = (
@@ -789,7 +811,7 @@ function App() {
 
   const rentStartDate = contractForm.start_date ? new Date(`${contractForm.start_date}T00:00:00`) : null;
   const rentPeriod = Math.max(1, Number(contractForm.period) || 1);
-  const calculatedEndDate = rentStartDate ? new Date(rentStartDate.getFullYear(), rentStartDate.getMonth() + rentPeriod, rentStartDate.getDate()).toISOString().slice(0, 10) : "";
+  const calculatedEndDate = rentStartDate ? localISODate(new Date(rentStartDate.getFullYear(), rentStartDate.getMonth() + rentPeriod, rentStartDate.getDate())) : "";
   const totalRent = amountNumber(contractForm.monthly_rent) * rentPeriod;
   const prepaidAmount = amountNumber(contractForm.prepaid_amount);
   const balanceAmount = Math.max(0, totalRent - prepaidAmount);
@@ -819,8 +841,8 @@ function App() {
 
     setFormError("");
 
-    const response = await apiFetch("/buildings", {
-      method: "POST",
+    const response = await apiFetch(editingBuildingID ? `/buildings/${editingBuildingID}` : "/buildings", {
+      method: editingBuildingID ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...form,
@@ -831,8 +853,9 @@ function App() {
     if (response.ok) {
       await loadData();
       setForm(defaultForm);
+      setEditingBuildingID(null);
       goTo("/buildings");
-      void showSuccess("Building saved");
+      void showSuccess(editingBuildingID ? "Building updated" : "Building saved");
     } else {
       const error = (await response
         .json()
@@ -844,7 +867,7 @@ function App() {
         icon: "error",
         title: "Building not saved",
         text: error.error ?? "Could not save building.",
-        confirmButtonColor: "#133d32",
+        confirmButtonColor: "#0b2a66",
       });
     }
   };
@@ -888,7 +911,7 @@ function App() {
   ) => {
     setProformaForm((current) => ({
       ...current,
-      [event.target.name]: event.target.value,
+      [event.target.name]: event.target.name === "prepaid_amount" ? formatAmount(event.target.value) : event.target.value,
     }));
   };
 
@@ -900,6 +923,8 @@ function App() {
   ) => {
     const invoiceResponse = await apiFetch(`/contracts/${contract.id}/invoices`, {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ issue_date: paymentDate }),
     });
     if (!invoiceResponse.ok) {
       await showRequestError(invoiceResponse, "Contract saved, but its invoice could not be generated.");
@@ -932,11 +957,11 @@ function App() {
     if (!selectedUnit || !proformaTenantID) return;
     const period = Math.max(1, Number(proformaForm.period) || 1);
     const startDate = new Date(`${proformaForm.start_date}T00:00:00`);
-    const endDate = new Date(
+    const endDate = localISODate(new Date(
       startDate.getFullYear(),
       startDate.getMonth() + period,
       startDate.getDate(),
-    ).toISOString().slice(0, 10);
+    ));
     const contractResponse = await apiFetch("/contracts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1003,14 +1028,14 @@ function App() {
         contract,
         amountNumber(contractForm.prepaid_amount),
         contractForm.payment_method,
-        contractForm.start_date || new Date().toISOString().slice(0, 10),
+        contractForm.payment_date || contractForm.start_date || new Date().toISOString().slice(0, 10),
       );
       if (!completed) return;
       await loadData();
       setContractForm(defaultContractForm);
       if (rentUnitID) {
         setRentUnitID(null)
-        goTo('/units')
+        goTo('/rooms')
       } else {
         goTo("/contracts");
       }
@@ -1040,6 +1065,48 @@ function App() {
     goTo(`/contracts/${contract.id}/edit`);
   };
 
+  const editBuilding = (building: BuildingRecord) => {
+    setEditingBuildingID(String(building.id));
+    setFormError("");
+    setForm({
+      name: building.name,
+      code: building.code,
+      address: building.address,
+      description: building.description ?? "",
+      floors: String(building.floors),
+      status: building.status,
+    });
+    goTo("/buildings/edit");
+  };
+
+  const confirmAndDelete = async (path: string, title: string, text: string, done: string, failure: string) => {
+    const result = await Swal.fire({
+      icon: "warning",
+      title,
+      text,
+      showCancelButton: true,
+      confirmButtonText: "Delete",
+      confirmButtonColor: "#d9574f",
+    });
+    if (!result.isConfirmed) return;
+    const response = await apiFetch(path, { method: "DELETE" });
+    if (!response.ok) {
+      await showRequestError(response, failure);
+      return;
+    }
+    await loadData();
+    void showSuccess(done);
+  };
+
+  const deleteBuilding = (building: BuildingRecord) =>
+    confirmAndDelete(`/buildings/${building.id}`, `Delete ${building.name}?`, "Its floors will be removed. This cannot be undone.", "Building deleted", "Could not delete building.");
+
+  const deleteInvoice = (invoice: InvoiceRecord) =>
+    confirmAndDelete(`/invoices/${invoice.id}`, `Delete invoice ${invoice.number}?`, "Invoices that have payments cannot be deleted; delete the payments first.", "Invoice deleted", "Could not delete invoice.");
+
+  const deletePayment = (payment: PaymentRecord) =>
+    confirmAndDelete(`/payments/${payment.id}`, "Delete this payment?", "The invoice balance and status will be recalculated.", "Payment deleted", "Could not delete payment.");
+
   const deleteContract = async (contract: ContractRecord) => {
     const result = await Swal.fire({
       icon: "warning",
@@ -1063,7 +1130,7 @@ function App() {
     const result = await Swal.fire({
       icon: "warning",
       title: "Terminate contract?",
-      text: "The unit will become available for rent.",
+      text: "The room will become available for rent.",
       showCancelButton: true,
       confirmButtonText: "Terminate",
       confirmButtonColor: "#d9574f",
@@ -1094,7 +1161,7 @@ function App() {
     if (!contract) return;
     const period = Math.max(1, Number(contractUpgradeForm.period) || 1);
     const currentEndDate = new Date(`${dateOnly(contract.end_date)}T00:00:00`);
-    const endDate = new Date(currentEndDate.getFullYear(), currentEndDate.getMonth() + period, currentEndDate.getDate()).toISOString().slice(0, 10);
+    const endDate = localISODate(new Date(currentEndDate.getFullYear(), currentEndDate.getMonth() + period, currentEndDate.getDate()));
     const response = await apiFetch(`/contracts/${contract.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -1154,7 +1221,7 @@ function App() {
   const payContractInvoice = (contractID: string) => {
     const invoice = invoices.find((item) => String(item.contract_id) === String(contractID));
     if (!invoice) {
-      void Swal.fire({ icon: "info", title: "No invoice yet", text: "Generate an invoice for this contract before recording payment.", confirmButtonColor: "#133d32" });
+      void Swal.fire({ icon: "info", title: "No invoice yet", text: "Generate an invoice for this contract before recording payment.", confirmButtonColor: "#0b2a66" });
       return;
     }
     setPaymentTenantID(String(invoice.tenant_id));
@@ -1181,7 +1248,7 @@ function App() {
       text: invoicePayments.length
         ? invoicePayments.map((payment) => `${dateOnly(payment.payment_date)} · ${payment.payment_method} · ${formatAmount(payment.amount)} · ${payment.payment_reference}`).join("\n")
         : "No payments recorded for this invoice.",
-      confirmButtonColor: "#133d32",
+      confirmButtonColor: "#0b2a66",
     });
   };
 
@@ -1192,7 +1259,7 @@ function App() {
     const paid = invoicePaidAmount(invoice.id);
     const balance = Math.max(0, invoice.amount - paid);
     const tenantName = tenant?.full_name || tenant?.company_name || "Unknown tenant";
-    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHTML(invoice.number)}</title><style>body{max-width:850px;margin:48px auto;font:15px Arial,sans-serif;color:#17231f}h1{margin-bottom:4px}p{color:#69756e}table{width:100%;margin-top:28px;border-collapse:collapse}th,td{padding:12px;border:1px solid #dfe5dd;text-align:left}.totals{margin:26px 0 0 auto;width:320px}.totals div{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #dfe5dd}@media print{body{margin:20px}}</style></head><body><h1>Invoice ${escapeHTML(invoice.number)}</h1><p>${escapeHTML(tenantName)} · Room ${escapeHTML(unit?.number || "-")}</p><table><tr><th>Period</th><th>Monthly price</th><th>Issue date</th><th>Status</th></tr><tr><td>${escapeHTML(dateOnly(contract?.start_date || invoice.issue_date))} to ${escapeHTML(dateOnly(contract?.end_date || invoice.due_date))}</td><td>${escapeHTML(formatAmount(contract?.monthly_rent || invoice.amount))}</td><td>${escapeHTML(dateOnly(invoice.issue_date))}</td><td>${escapeHTML(balance === 0 ? "Paid" : paid > 0 ? "Partially Paid" : invoice.status)}</td></tr></table><div class="totals"><div><span>Total</span><strong>${escapeHTML(formatAmount(invoice.amount))}</strong></div><div><span>Paid</span><strong>${escapeHTML(formatAmount(paid))}</strong></div><div><span>Balance</span><strong>${escapeHTML(formatAmount(balance))}</strong></div></div><script>window.print()</script></body></html>`;
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHTML(invoice.number)}</title><style>body{max-width:850px;margin:48px auto;font:15px Arial,sans-serif;color:#121c33}h1{margin-bottom:4px}p{color:#66708a}table{width:100%;margin-top:28px;border-collapse:collapse}th,td{padding:12px;border:1px solid #dfe4ee;text-align:left}.totals{margin:26px 0 0 auto;width:320px}.totals div{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #dfe4ee}@media print{body{margin:20px}.print-toolbar{display:none}}.print-toolbar{display:flex;justify-content:flex-end;gap:10px;margin-bottom:16px}.print-toolbar button{border:none;border-radius:6px;padding:10px 22px;background:#0b2a66;color:#fff;font-weight:700;font-size:13px;cursor:pointer}</style></head><body><div class="print-toolbar"><button onclick="window.print()">Print</button></div><img src="${window.location.origin}${docHeader}" alt="MASCO Real Estate" style="display:block;width:100%;max-height:300px;object-fit:contain;margin-bottom:14px"><h1>Invoice ${escapeHTML(invoice.number)}</h1><p>${escapeHTML(tenantName)} · Room ${escapeHTML(unit?.number || "-")}</p><table><tr><th>Period</th><th>Months</th><th>Monthly price</th><th>Issue date</th><th>Status</th></tr><tr><td>${escapeHTML(dateOnly(contract?.start_date || invoice.issue_date))} to ${escapeHTML(dateOnly(contract?.end_date || invoice.due_date))}</td><td>${contract ? contractMonths(contract.start_date, contract.end_date) : 1}</td><td>${escapeHTML(formatAmount(contract?.monthly_rent || invoice.amount))}</td><td>${escapeHTML(dateOnly(invoice.issue_date))}</td><td>${escapeHTML(balance === 0 ? "Paid" : paid > 0 ? "Partially Paid" : invoice.status)}</td></tr></table><div class="totals"><div><span>Total</span><strong>${escapeHTML(formatAmount(invoice.amount))}</strong></div><div><span>Paid</span><strong>${escapeHTML(formatAmount(paid))}</strong></div><div><span>Balance</span><strong>${escapeHTML(formatAmount(balance))}</strong></div></div></body></html>`;
     const invoiceURL = URL.createObjectURL(new Blob([html], { type: "text/html" }));
     window.open(invoiceURL, "_blank", "noopener,noreferrer");
   };
@@ -1227,7 +1294,7 @@ function App() {
       title: "Sign out?",
       showCancelButton: true,
       confirmButtonText: "Sign out",
-      confirmButtonColor: "#133d32",
+      confirmButtonColor: "#0b2a66",
     });
     if (!confirmation.isConfirmed) return;
     logout();
@@ -1276,7 +1343,7 @@ function App() {
       await Swal.fire({
         icon: "error",
         title: "Passwords do not match",
-        confirmButtonColor: "#133d32",
+        confirmButtonColor: "#0b2a66",
       });
       return;
     }
@@ -1358,6 +1425,9 @@ function App() {
     const created = (await response.json()) as ExpenseRecord;
     setExpenses((current) => [created, ...current]);
     setExpenseForm(defaultExpenseForm);
+    setExpenseEntryMode("list");
+    setExpenseEntryPage(1);
+    goTo("/expenses");
     void showSuccess("Expense recorded");
   };
 
@@ -1507,39 +1577,26 @@ function App() {
       <main className="login-shell">
         <section className="login-story">
           <div className="login-brand">
-            <span className="brand-mark">M</span>
+            <img className="login-logo" src={logoImage} alt="MASCO Real Estate logo" />
             <span>
-              Masco<span>Rent</span>
+              Masco <span>Real Estate</span>
             </span>
-          </div>
-          <div className="story-copy">
-            <p className="eyebrow">Property operations</p>
-            <h1>
-              Every building,
-              <br />
-              under control.
-            </h1>
-            <p>
-              One quiet workspace for occupancy, tenants, contracts, and the
-              details that keep each property moving.
-            </p>
           </div>
           <img
             className="login-illustration"
             src={heroImage}
-            alt="Layered building platform"
+            alt="MASCO Real Estate"
           />
-          <p className="story-footer">MASCO APARTMENTS</p>
         </section>
         <form className="login-panel" onSubmit={handleLogin}>
           <div className="login-heading">
             <p className="eyebrow">Welcome back</p>
             <h1>Sign in to your workspace</h1>
-            <p>Use your MascoRent account to continue.</p>
+            <p>Use your MASCO Real Estate account to continue.</p>
           </div>
           <label>
             Username or email
-            <input
+            <input name="username"
               value={loginForm.username}
               onChange={(event) =>
                 setLoginForm((current) => ({
@@ -1554,7 +1611,7 @@ function App() {
           </label>
           <label>
             Password
-            <input
+            <input name="password"
               type="password"
               value={loginForm.password}
               onChange={(event) =>
@@ -1583,11 +1640,12 @@ function App() {
   const pageTitle: Record<View, string> = {
     home: selectedBuildingID === "hq" ? "Home" : "Branch home",
     buildings: "Buildings",
-    units: "Units",
+    units: "Rooms",
     tenants: "Tenants",
     contracts: "Contracts",
     invoices: "Invoices",
     payments: "Payments",
+    expenses: "Expenses",
     registration: "Registration",
     reports: "Reports",
     settings: "Settings",
@@ -1783,6 +1841,11 @@ function App() {
 
   const showView = (nextView: View) => {
     setFormError("");
+    setRegistrationNavOpen(nextView === "registration");
+    setReportsNavOpen(nextView === "reports");
+    if (nextView === "home") {
+      goTo(selectedBuildingID === "hq" ? "/" : "/home");
+    }
     if (nextView === "buildings") {
       resetBuildingList();
       goTo("/buildings");
@@ -1790,7 +1853,7 @@ function App() {
     if (nextView === "units") {
       resetUnitList();
       setRentUnitID(null);
-      goTo("/units");
+      goTo("/rooms");
     }
     if (nextView === "tenants") {
       resetTenantList();
@@ -1810,6 +1873,13 @@ function App() {
       resetPaymentList();
       goTo("/payments");
     }
+    if (nextView === "expenses") {
+      setExpenseEntrySearch("");
+      setExpenseEntryCategoryFilter("All");
+      setExpenseEntryPage(1);
+      setExpenseForm(defaultExpenseForm);
+      goTo("/expenses");
+    }
     setView(nextView);
   };
 
@@ -1825,10 +1895,6 @@ function App() {
   );
   const activeContracts = scopedContracts.filter(
     (contract) => contract.status === "Active",
-  );
-  const expiring7 = activeContracts.filter(
-    (contract) =>
-      daysUntil(contract.end_date) >= 0 && daysUntil(contract.end_date) <= 7,
   );
   const expiring30 = activeContracts.filter(
     (contract) =>
@@ -1881,8 +1947,236 @@ function App() {
     0,
   );
   const totalOutstanding = Math.max(0, totalInvoiced - totalPaid);
+  const occupiedUnits = units.filter((unit) => unit.status === "Occupied").length;
+  const vacantUnits = units.filter((unit) => unit.status === "Vacant").length;
+  const totalUnits = units.length;
+  const occupancyRate = totalUnits > 0 ? Math.round((occupiedUnits / totalUnits) * 100) : 0;
+  const collectionRate = totalInvoiced > 0 ? Math.round((totalPaid / totalInvoiced) * 100) : 0;
+  const tenantLabel = (id: string | number) => {
+    const tenant = tenants.find((item) => String(item.id) === String(id));
+    return tenant?.full_name || tenant?.company_name || `Tenant #${id}`;
+  };
+  const roomLabel = (id: string | number) =>
+    units.find((item) => String(item.id) === String(id))?.number || `Room #${id}`;
+  const statementTenants = reportTenantID
+    ? tenants.filter((tenant) => String(tenant.id) === reportTenantID)
+    : tenants;
+  const reportSearchLower = reportSearch.toLowerCase();
+  const inReportRange = (date: string) => {
+    const value = dateOnly(date);
+    if (reportDateFrom && value < reportDateFrom) return false;
+    if (reportDateTo && value > reportDateTo) return false;
+    return true;
+  };
+  const filteredReportTenants = statementTenants.filter((tenant) =>
+    !reportSearchLower ||
+    (tenant.full_name || "").toLowerCase().includes(reportSearchLower) ||
+    (tenant.company_name || "").toLowerCase().includes(reportSearchLower) ||
+    (tenant.phone || "").toLowerCase().includes(reportSearchLower),
+  );
+  const filteredReportPayments = scopedPayments.filter((payment) => {
+    const tenant = tenants.find((item) => String(item.id) === String(payment.tenant_id));
+    const unit = units.find((item) => String(item.id) === String(payment.unit_id));
+    const invoice = invoices.find((item) => String(item.id) === String(payment.invoice_id));
+    const matchesSearch =
+      !reportSearchLower ||
+      [tenant?.full_name, tenant?.company_name, unit?.number, invoice?.number, payment.payment_reference, payment.payment_method]
+        .some((value) => (value || "").toString().toLowerCase().includes(reportSearchLower));
+    return matchesSearch && inReportRange(payment.payment_date);
+  });
+  const filteredReportPaymentsTotal = filteredReportPayments.reduce((total, payment) => total + payment.amount, 0);
+  const filteredReportExpenses = scopedExpenses.filter((expense) => {
+    const category = expenseCategories.find((item) => String(item.id) === String(expense.category_id));
+    const building = buildings.find((item) => String(item.id) === String(expense.building_id));
+    const matchesSearch =
+      !reportSearchLower ||
+      [category?.name, building?.name, expense.reference, expense.notes]
+        .some((value) => (value || "").toLowerCase().includes(reportSearchLower));
+    return matchesSearch && inReportRange(expense.expense_date);
+  });
+  const filteredReportExpensesTotal = filteredReportExpenses.reduce((total, expense) => total + expense.amount, 0);
+  const filteredReportContracts = scopedContracts.filter((contract) => {
+    const tenant = tenants.find((item) => String(item.id) === String(contract.tenant_id));
+    const unit = units.find((item) => String(item.id) === String(contract.unit_id));
+    const matchesSearch =
+      !reportSearchLower ||
+      [tenant?.full_name, tenant?.company_name, unit?.number, contract.status]
+        .some((value) => (value || "").toString().toLowerCase().includes(reportSearchLower));
+    const matchesDate =
+      (!reportDateFrom && !reportDateTo) ||
+      inReportRange(contract.start_date) ||
+      inReportRange(contract.end_date);
+    return matchesSearch && matchesDate;
+  });
+  const filteredReportContractRent = filteredReportContracts.reduce((total, contract) => total + contract.monthly_rent, 0);
+  const filteredExpenseEntries = scopedExpenses.filter((expense) => {
+    const search = expenseEntrySearch.toLowerCase();
+    const category = expenseCategories.find(
+      (item) => String(item.id) === String(expense.category_id),
+    );
+    const matchesSearch =
+      !search ||
+      (category?.name || "").toLowerCase().includes(search) ||
+      (expense.reference || "").toLowerCase().includes(search) ||
+      (expense.notes || "").toLowerCase().includes(search);
+    const matchesCategory =
+      expenseEntryCategoryFilter === "All" ||
+      String(expense.category_id) === expenseEntryCategoryFilter;
+    return matchesSearch && matchesCategory;
+  });
+  const filteredExpenseEntriesTotal = filteredExpenseEntries.reduce(
+    (total, expense) => total + expense.amount,
+    0,
+  );
+  const expenseEntryPageCount = Math.max(
+    1,
+    Math.ceil(filteredExpenseEntries.length / expenseEntryPageSize),
+  );
+  const visibleExpenseEntries = filteredExpenseEntries.slice(
+    (expenseEntryPage - 1) * expenseEntryPageSize,
+    expenseEntryPage * expenseEntryPageSize,
+  );
   const reportSlice = <T,>(rows: T[]) => rows.slice((reportPage - 1) * reportPageSize, reportPage * reportPageSize);
   const reportPageCount = (rows: unknown[]) => Math.max(1, Math.ceil(rows.length / reportPageSize));
+
+  const escapeCell = (value: string | number) => escapeHTML(String(value));
+  const tableHTML = (headers: string[], rows: string[][], footer?: string[]) =>
+    `<table><thead><tr>${headers.map((header) => `<th>${escapeHTML(header)}</th>`).join("")}</tr></thead><tbody>${rows.length ? rows.map((row) => `<tr>${row.map((cell) => `<td>${cell}</td>`).join("")}</tr>`).join("") : `<tr><td colspan="${headers.length}">No data available.</td></tr>`}</tbody>${footer ? `<tfoot><tr>${footer.map((cell) => `<td>${cell}</td>`).join("")}</tr></tfoot>` : ""}</table>`;
+  const printDocument = (title: string, innerHTML: string) => {
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHTML(title)}</title><style>*{box-sizing:border-box}body{max-width:960px;margin:28px auto;padding:0 26px;font:14px Arial,Helvetica,sans-serif;color:#121c33}.print-toolbar{display:flex;justify-content:flex-end;gap:10px;margin-bottom:16px}.print-toolbar button{border:none;border-radius:6px;padding:10px 22px;background:#0b2a66;color:#fff;font-weight:700;font-size:13px;cursor:pointer}.doc-header{display:block;width:100%;max-height:300px;object-fit:contain;border-bottom:3px solid #f5a800;padding-bottom:12px;margin-bottom:8px}.doc-title{text-align:center;text-decoration:underline;font-size:20px;font-weight:700;margin:20px 0}.doc-meta{margin:0 0 8px;font-size:14px}.doc-subtle{color:#66708a;font-size:12px}table{width:100%;border-collapse:collapse;margin-top:14px}th,td{padding:10px;border:1px solid #dfe4ee;text-align:left;font-size:13px;vertical-align:top}th{background:#f4f6fa}tfoot td{font-weight:700}.printed-on{margin-top:22px;color:#66708a;font-size:12px}@media print{.print-toolbar{display:none}body{margin:0;max-width:none}}</style></head><body><div class="print-toolbar"><button onclick="window.print()">Print</button></div><img class="doc-header" src="${window.location.origin}${docHeader}" alt="MASCO Real Estate">${innerHTML}<div class="printed-on">Printed on: ${escapeHTML(new Date().toLocaleString())}</div></body></html>`;
+    const url = URL.createObjectURL(new Blob([html], { type: "text/html" }));
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+  const reportScopeLabel = selectedBuildingID === "hq" ? "All buildings" : selectedBuilding?.name || "Building";
+
+  const handleReportPrint = () => {
+    if (reportMode === "tenants") {
+      if (selectedBuildingID !== "hq" && reportTenantID) {
+        const selectedTenant = tenants.find((item) => String(item.id) === reportTenantID);
+        if (selectedTenant) { printTenantStatement(selectedTenant); return; }
+      }
+      const headers = ["No.", "Tenant", "Phone", ...(selectedBuildingID === "hq" ? ["Building"] : []), "Rooms", "Active contracts", "Total rent"];
+      const rows = filteredReportTenants.map((tenant, index) => {
+        const tenantContracts = contracts.filter((contract) => String(contract.tenant_id) === String(tenant.id) && contract.status === "Active");
+        const tenantUnits = tenantContracts.map((contract) => units.find((unit) => String(unit.id) === String(contract.unit_id))?.number).filter(Boolean);
+        const building = buildings.find((item) => String(item.id) === String(tenant.building_id));
+        return [
+          String(index + 1),
+          escapeCell(tenant.full_name || tenant.company_name || "Unnamed tenant"),
+          escapeCell(tenant.phone || "-"),
+          ...(selectedBuildingID === "hq" ? [escapeCell(building?.name || "-")] : []),
+          escapeCell(tenantUnits.length ? tenantUnits.join(", ") : "-"),
+          String(tenantContracts.length),
+          escapeCell(formatAmount(tenantContracts.reduce((total, contract) => total + contract.monthly_rent, 0))),
+        ];
+      });
+      printDocument(`Tenant report · ${reportScopeLabel}`, `<h1 class="doc-title">TENANT REPORT</h1><p class="doc-subtle">${escapeHTML(reportScopeLabel)}</p>${tableHTML(headers, rows)}`);
+      return;
+    }
+    if (reportMode === "transactions") {
+      const headers = ["No.", "Date", "Tenant", "Room", "Invoice", "Reference", "Method", "Amount"];
+      const rows = filteredReportPayments.map((payment, index) => {
+        const tenant = tenants.find((item) => String(item.id) === String(payment.tenant_id));
+        const unit = units.find((item) => String(item.id) === String(payment.unit_id));
+        const invoice = invoices.find((item) => String(item.id) === String(payment.invoice_id));
+        return [String(index + 1), escapeCell(dateOnly(payment.payment_date)), escapeCell(tenant?.full_name || tenant?.company_name || "-"), escapeCell(unit?.number || "-"), escapeCell(invoice?.number || payment.invoice_id), escapeCell(payment.payment_reference), escapeCell(payment.payment_method), escapeCell(formatAmount(payment.amount))];
+      });
+      printDocument(`Transaction statement · ${reportScopeLabel}`, `<h1 class="doc-title">TRANSACTION STATEMENT</h1><p class="doc-subtle">${escapeHTML(reportScopeLabel)}</p>${tableHTML(headers, rows, ["", "", "", "", "", "", "Total", escapeCell(formatAmount(filteredReportPaymentsTotal))])}`);
+      return;
+    }
+    if (reportMode === "expenses") {
+      const headers = ["No.", "Date", "Building", "Category", "Reference", "Notes", "Amount"];
+      const rows = filteredReportExpenses.map((expense, index) => {
+        const category = expenseCategories.find((item) => String(item.id) === String(expense.category_id));
+        const building = buildings.find((item) => String(item.id) === String(expense.building_id));
+        return [String(index + 1), escapeCell(dateOnly(expense.expense_date)), escapeCell(building?.name || "-"), escapeCell(category?.name || "-"), escapeCell(expense.reference || "-"), escapeCell(expense.notes || "-"), escapeCell(formatAmount(expense.amount))];
+      });
+      printDocument(`Expenses statement · ${reportScopeLabel}`, `<h1 class="doc-title">EXPENSES STATEMENT</h1><p class="doc-subtle">${escapeHTML(reportScopeLabel)}</p>${tableHTML(headers, rows, ["", "", "", "", "", "Total", escapeCell(formatAmount(filteredReportExpensesTotal))])}`);
+      return;
+    }
+    if (reportMode === "rent") {
+      const headers = ["No.", "Tenant", "Room", "Start", "End", "Monthly rent", "Status"];
+      const rows = filteredReportContracts.map((contract, index) => {
+        const tenant = tenants.find((item) => String(item.id) === String(contract.tenant_id));
+        const unit = units.find((item) => String(item.id) === String(contract.unit_id));
+        return [String(index + 1), escapeCell(tenant?.full_name || tenant?.company_name || "-"), escapeCell(unit?.number || "-"), escapeCell(dateOnly(contract.start_date)), escapeCell(dateOnly(contract.end_date)), escapeCell(formatAmount(contract.monthly_rent)), escapeCell(contract.status)];
+      });
+      printDocument(`Monthly rent report · ${reportScopeLabel}`, `<h1 class="doc-title">MONTHLY RENT REPORT</h1><p class="doc-subtle">${escapeHTML(reportScopeLabel)}</p>${tableHTML(headers, rows, ["", "", "", "", "Total", escapeCell(formatAmount(filteredReportContractRent)), ""])}`);
+      return;
+    }
+    const headers = ["Type", "Description", "Inflow", "Outflow", "Net"];
+    const rows = [
+      ["Income", "Rent and invoice payments", escapeCell(formatAmount(totalPaid)), escapeCell(formatAmount(0)), escapeCell(formatAmount(totalPaid))],
+      ["Expense", "Recorded expenses", escapeCell(formatAmount(0)), escapeCell(formatAmount(totalExpenses)), escapeCell(formatAmount(-totalExpenses))],
+    ];
+    printDocument(`Cash flow statement · ${reportScopeLabel}`, `<h1 class="doc-title">CASH FLOW STATEMENT</h1><p class="doc-subtle">${escapeHTML(reportScopeLabel)}</p>${tableHTML(headers, rows, ["", "Net cash flow", escapeCell(formatAmount(totalPaid)), escapeCell(formatAmount(totalExpenses)), escapeCell(formatAmount(totalPaid - totalExpenses))])}`);
+  };
+
+  const printTenantStatement = (tenant: TenantRecord) => {
+    const tenantInvoices = invoices.filter((invoice) => String(invoice.tenant_id) === String(tenant.id));
+    const tenantPayments = payments.filter((payment) => String(payment.tenant_id) === String(tenant.id));
+    type LedgerEntry = { date: string; agreement: string; receipt: string; particular: string; credit: number; debit: number };
+    const entries: LedgerEntry[] = [
+      ...tenantInvoices.map((invoice) => {
+        const contract = contracts.find((item) => String(item.id) === String(invoice.contract_id));
+        const unit = units.find((item) => String(item.id) === String(invoice.unit_id));
+        const building = buildings.find((item) => String(item.id) === String(invoice.building_id));
+        const months = contract ? contractMonths(contract.start_date, contract.end_date) : 0;
+        const agreement = `<strong>${escapeHTML(invoice.number)}</strong><div class="doc-subtle">Room: ${escapeHTML(unit?.number || "-")}<br>Period: ${months} month(s)<br>Price/Month: ${escapeHTML(formatAmount(contract?.monthly_rent || invoice.amount))}<br>Building: ${escapeHTML(building?.name || "-")}</div>`;
+        return { date: invoice.issue_date, agreement, receipt: "-", particular: "INVOICE", credit: 0, debit: invoice.amount };
+      }),
+      ...tenantPayments.map((payment) => ({
+        date: payment.payment_date,
+        agreement: "-",
+        receipt: escapeHTML(payment.receipt_number || payment.payment_reference || "-"),
+        particular: `PAID (${escapeHTML((payment.payment_method || "").toUpperCase())})`,
+        credit: payment.amount,
+        debit: 0,
+      })),
+    ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+    let running = 0;
+    const rows = entries.map((entry) => {
+      running += entry.debit - entry.credit;
+      return [entry.agreement, escapeHTML(dateOnly(entry.date)), entry.receipt, entry.particular, entry.credit ? escapeHTML(formatAmount(entry.credit)) : "-", entry.debit ? escapeHTML(formatAmount(entry.debit)) : "-", escapeHTML(formatAmount(Math.max(0, running)))];
+    });
+    const headers = ["Agreement ID", "Date", "Receipt No", "Particular", "Credit", "Debit", "Balance"];
+    const meta = `<p class="doc-meta">Name: <strong>${escapeHTML(tenant.full_name || tenant.company_name || "-")}</strong>&nbsp;&nbsp;|&nbsp;&nbsp;Tenant ID: <strong>${escapeHTML(tenant.id_number || tenant.phone || "-")}</strong>&nbsp;&nbsp;|&nbsp;&nbsp;Mobile: <strong>${escapeHTML(tenant.phone || "-")}</strong></p><p class="doc-subtle">TIN: ${escapeHTML(tenant.registration_ref || "-")}&nbsp;&nbsp;|&nbsp;&nbsp;NIDA: ${escapeHTML(tenant.id_number || "-")}</p>`;
+    printDocument(`Tenant statement · ${tenant.full_name || tenant.company_name || "Tenant"}`, `<h1 class="doc-title">TENANT STATEMENT</h1>${meta}${tableHTML(headers, rows)}`);
+  };
+
+  const printReceipt = (payment: PaymentRecord) => {
+    const tenant = tenants.find((item) => String(item.id) === String(payment.tenant_id));
+    const unit = units.find((item) => String(item.id) === String(payment.unit_id));
+    const invoice = invoices.find((item) => String(item.id) === String(payment.invoice_id));
+    const contract = contracts.find((item) => String(item.id) === String(invoice?.contract_id));
+    const building = buildings.find((item) => String(item.id) === String(payment.building_id));
+    const paidToDate = payments
+      .filter((item) => String(item.invoice_id) === String(payment.invoice_id) && (dateOnly(item.payment_date) < dateOnly(payment.payment_date) || (dateOnly(item.payment_date) === dateOnly(payment.payment_date) && Number(item.id) <= Number(payment.id))))
+      .reduce((sum, item) => sum + item.amount, 0);
+    const invoiceTotal = invoice?.amount ?? payment.amount;
+    const rows: [string, string][] = [
+      ["Receipt No", escapeCell(payment.receipt_number || payment.payment_reference || "-")],
+      ["Date", escapeCell(dateOnly(payment.payment_date))],
+      ["Received from", escapeCell(tenant?.full_name || tenant?.company_name || "-")],
+      ["Building", escapeCell(building?.name || "-")],
+      ["Room", escapeCell(unit?.number || "-")],
+      ["Invoice", escapeCell(invoice?.number || "-")],
+      ...(contract ? ([
+        ["Period", escapeCell(`${dateOnly(contract.start_date)} to ${dateOnly(contract.end_date)}`)],
+        ["Duration", escapeCell(`${contractMonths(contract.start_date, contract.end_date)} month(s)`)],
+        ["Monthly price", escapeCell(formatAmount(contract.monthly_rent))],
+      ] as [string, string][]) : []),
+      ["Invoice total", escapeCell(formatAmount(invoiceTotal))],
+      ["Payment method", escapeCell(payment.payment_method || "-")],
+      ["Reference", escapeCell(payment.payment_reference || "-")],
+      ["Amount received", `<strong>${escapeHTML(formatAmount(payment.amount))}</strong>`],
+      ["Total paid to date", escapeCell(formatAmount(paidToDate))],
+      ["Balance", `<strong>${escapeHTML(formatAmount(Math.max(0, invoiceTotal - paidToDate)))}</strong>`],
+    ];
+    const body = `<h1 class="doc-title">PAYMENT RECEIPT</h1><table>${rows.map(([label, value]) => `<tr><th style="width:220px">${escapeHTML(label)}</th><td>${value}</td></tr>`).join("")}</table>`;
+    printDocument(`Receipt · ${payment.receipt_number || payment.payment_reference || payment.id}`, body);
+  };
+
   const branchCards = buildings.map((building) => {
     const branchContracts = contracts.filter(
       (contract) => String(contract.building_id) === String(building.id),
@@ -1951,9 +2245,9 @@ function App() {
     <main className="page-shell">
       <aside className="sidebar">
         <div className="brand">
-          <span className="brand-mark">M</span>
+          <img className="brand-logo" src={logoImage} alt="MASCO Real Estate logo" />
           <span>
-            Masco<span className="brand-muted">Rent</span>
+            Masco<span className="brand-muted"> Real Estate</span>
           </span>
         </div>
         <p className="user-name">{session.user.full_name}</p>
@@ -2037,7 +2331,7 @@ function App() {
                 className={`nav-link ${view === "units" ? "active" : ""}`}
                 onClick={() => showView("units")}
               >
-                Units
+                Rooms
               </button>
               <button
                 className={`nav-link ${view === "tenants" ? "active" : ""}`}
@@ -2062,6 +2356,12 @@ function App() {
                 onClick={() => showView("payments")}
               >
                 Payments
+              </button>
+              <button
+                className={`nav-link ${view === "expenses" ? "active" : ""}`}
+                onClick={() => showView("expenses")}
+              >
+                Expenses
               </button>
               <div className="nav-group">
                 <button
@@ -2102,7 +2402,7 @@ function App() {
           </div>
           <label className="building-switcher">
             Portfolio context
-            <select
+            <select name="selectedBuildingID" autoComplete="off"
               value={selectedBuildingID}
               onChange={(event) => switchBuilding(event.target.value)}
             >
@@ -2121,7 +2421,7 @@ function App() {
             <div className="dashboard-heading">
               <div>
                 <p className="eyebrow">HQ / Administration</p>
-                <h2>ADMINISTRATION OWNER UPDATES - ALL BUILDINGS</h2>
+                <h2>Portfolio overview · all buildings</h2>
               </div>
               <span className="updated-date">
                 Updated: {today.toLocaleDateString("en-GB")}
@@ -2129,46 +2429,46 @@ function App() {
             </div>
             <div className="stats-grid dashboard-stats">
               <div className="stat-card">
+                <span>Buildings</span>
+                <strong>{buildings.length}</strong>
+              </div>
+              <div className="stat-card">
+                <span>Rooms (occupied / total)</span>
+                <strong>{occupiedUnits} / {totalUnits}</strong>
+              </div>
+              <div className="stat-card">
+                <span>Occupancy rate</span>
+                <strong>{occupancyRate}%</strong>
+              </div>
+              <div className="stat-card">
                 <span>Active contracts</span>
                 <strong>{activeContracts.length}</strong>
               </div>
               <div className="stat-card">
-                <span>Expiring 7 days</span>
-                <strong>{expiring7.length}</strong>
+                <span>Unpaid invoices</span>
+                <strong>{unpaidInvoices.length}</strong>
               </div>
               <div className="stat-card">
                 <span>Expiring 30 days</span>
                 <strong>{expiring30.length}</strong>
               </div>
-              <div className="stat-card">
-                <span>Expired in progress</span>
-                <strong>{expiredContracts.length}</strong>
-              </div>
-              <div className="stat-card">
-                <span>Unpaid active</span>
-                <strong>{unpaidInvoices.length}</strong>
-              </div>
-              <div className="stat-card">
-                <span>Payments today</span>
-                <strong>{paymentsToday.length}</strong>
-              </div>
             </div>
             <div className="amount-summary">
               <div>
-                <span>Expected rent</span>
+                <span>Expected monthly rent</span>
                 <strong>{formatAmount(totalContractRent)}</strong>
               </div>
               <div>
-                <span>Invoiced</span>
-                <strong>{formatAmount(totalInvoiced)}</strong>
-              </div>
-              <div>
-                <span>Collected</span>
+                <span>Collected ({collectionRate}%)</span>
                 <strong>{formatAmount(totalPaid)}</strong>
               </div>
               <div>
                 <span>Outstanding</span>
                 <strong>{formatAmount(totalOutstanding)}</strong>
+              </div>
+              <div>
+                <span>Expenses</span>
+                <strong>{formatAmount(totalExpenses)}</strong>
               </div>
             </div>
             <div className="hq-section-heading">
@@ -2179,20 +2479,28 @@ function App() {
               <span>Choose a branch to enter its workspace</span>
             </div>
             <div className="branch-grid">
-              {branchCards.map((branch) => (
-                <button
-                  className="branch-card"
-                  key={branch.building.id}
-                  onClick={() => switchBuilding(String(branch.building.id))}
-                >
-                  <span>BRANCH: {branch.building.code}</span>
-                  <strong>{branch.active} active</strong>
-                  <small>
-                    {branch.expiring30} expiring in 30d · {branch.expired}{" "}
-                    expired · {branch.unpaid} unpaid
-                  </small>
-                </button>
-              ))}
+              {branchCards.length === 0 ? (
+                <p className="empty-state">No buildings registered yet.</p>
+              ) : (
+                branchCards.map((branch) => {
+                  const branchRent = contracts
+                    .filter((contract) => String(contract.building_id) === String(branch.building.id) && contract.status === "Active")
+                    .reduce((total, contract) => total + contract.monthly_rent, 0);
+                  return (
+                    <button
+                      className="branch-card"
+                      key={branch.building.id}
+                      onClick={() => switchBuilding(String(branch.building.id))}
+                    >
+                      <span>{branch.building.name} · {branch.building.code}</span>
+                      <strong>{branch.active} active contracts</strong>
+                      <small>
+                        Rent {formatAmount(branchRent)} · {branch.expiring30} expiring 30d · {branch.expired} expired · {branch.unpaid} unpaid
+                      </small>
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
         )}
@@ -2203,7 +2511,7 @@ function App() {
                 <p className="eyebrow">
                   Branch dashboard · {selectedBuilding.code}
                 </p>
-                <h2>OWNER UPDATES - {selectedBuilding.name}</h2>
+                <h2>{selectedBuilding.name} · overview</h2>
               </div>
               <span className="updated-date">
                 Updated: {today.toLocaleDateString("en-GB")}
@@ -2211,23 +2519,23 @@ function App() {
             </div>
             <div className="stats-grid dashboard-stats">
               <div className="stat-card">
-                <span>Active contracts</span>
-                <strong>{activeContracts.length}</strong>
+                <span>Occupied rooms</span>
+                <strong>{occupiedUnits} / {totalUnits}</strong>
               </div>
               <div className="stat-card">
-                <span>Expiring 7 days</span>
-                <strong>{expiring7.length}</strong>
+                <span>Vacant rooms</span>
+                <strong>{vacantUnits}</strong>
+              </div>
+              <div className="stat-card">
+                <span>Active contracts</span>
+                <strong>{activeContracts.length}</strong>
               </div>
               <div className="stat-card">
                 <span>Expiring 30 days</span>
                 <strong>{expiring30.length}</strong>
               </div>
               <div className="stat-card">
-                <span>Expired in progress</span>
-                <strong>{expiredContracts.length}</strong>
-              </div>
-              <div className="stat-card">
-                <span>Unpaid active</span>
+                <span>Unpaid invoices</span>
                 <strong>{unpaidInvoices.length}</strong>
               </div>
               <div className="stat-card">
@@ -2237,20 +2545,20 @@ function App() {
             </div>
             <div className="amount-summary">
               <div>
-                <span>Expected rent</span>
+                <span>Expected monthly rent</span>
                 <strong>{formatAmount(totalContractRent)}</strong>
               </div>
               <div>
-                <span>Invoiced</span>
-                <strong>{formatAmount(totalInvoiced)}</strong>
-              </div>
-              <div>
-                <span>Collected</span>
+                <span>Collected ({collectionRate}%)</span>
                 <strong>{formatAmount(totalPaid)}</strong>
               </div>
               <div>
                 <span>Outstanding</span>
                 <strong>{formatAmount(totalOutstanding)}</strong>
+              </div>
+              <div>
+                <span>Expenses</span>
+                <strong>{formatAmount(totalExpenses)}</strong>
               </div>
             </div>
             <div className="dashboard-columns">
@@ -2266,8 +2574,8 @@ function App() {
                 ) : (
                   expiring30.map((contract) => (
                     <div className="dashboard-row" key={contract.id}>
-                      <strong>{contract.tenant_id}</strong>
-                      <span>{contract.unit_id}</span>
+                      <strong>{tenantLabel(contract.tenant_id)}</strong>
+                      <span>Room {roomLabel(contract.unit_id)}</span>
                       <span>{dateOnly(contract.end_date)}</span>
                       <button
                         className="row-action"
@@ -2289,8 +2597,8 @@ function App() {
                 ) : (
                   expiredContracts.map((contract) => (
                     <div className="dashboard-row" key={contract.id}>
-                      <strong>{contract.tenant_id}</strong>
-                      <span>{contract.unit_id}</span>
+                      <strong>{tenantLabel(contract.tenant_id)}</strong>
+                      <span>Room {roomLabel(contract.unit_id)}</span>
                       <span>{dateOnly(contract.end_date)}</span>
                       <button
                         className="row-action"
@@ -2312,8 +2620,8 @@ function App() {
                 ) : (
                   unpaidInvoices.map((invoice) => (
                     <div className="dashboard-row" key={invoice.id}>
-                      <strong>{invoice.number}</strong>
-                      <span>{invoice.status}</span>
+                      <strong>{tenantLabel(invoice.tenant_id)}</strong>
+                      <span>{invoice.number} · {invoice.status}</span>
                       <span>{formatAmount(invoice.amount)}</span>
                       <button
                         className="row-action"
@@ -2335,8 +2643,8 @@ function App() {
                 ) : (
                   paymentsToday.map((payment) => (
                     <div className="dashboard-row" key={payment.id}>
-                      <strong>{payment.payment_reference}</strong>
-                      <span>{payment.payment_method}</span>
+                      <strong>{tenantLabel(payment.tenant_id)}</strong>
+                      <span>{payment.payment_method} · {payment.payment_reference}</span>
                       <span>{formatAmount(payment.amount)}</span>
                     </div>
                   ))
@@ -2381,7 +2689,7 @@ function App() {
                     </div>
                     <label>
                       Full name
-                      <input
+                      <input name="full_name" autoComplete="name"
                         value={newUserForm.full_name}
                         onChange={(event) =>
                           setNewUserForm((current) => ({
@@ -2394,7 +2702,7 @@ function App() {
                     </label>
                     <label>
                       Username
-                      <input
+                      <input name="username" autoComplete="username"
                         value={newUserForm.username}
                         onChange={(event) =>
                           setNewUserForm((current) => ({
@@ -2407,7 +2715,7 @@ function App() {
                     </label>
                     <label>
                       Email
-                      <input
+                      <input name="email" autoComplete="email"
                         type="email"
                         value={newUserForm.email}
                         onChange={(event) =>
@@ -2421,7 +2729,7 @@ function App() {
                     </label>
                     <label>
                       Temporary password
-                      <input
+                      <input name="password" autoComplete="new-password"
                         type="password"
                         minLength={8}
                         value={newUserForm.password}
@@ -2445,7 +2753,7 @@ function App() {
                     <span>{filteredAdminUsers.length} entries</span>
                   </div>
                   <div className="unit-toolbar users-toolbar">
-                    <input
+                    <input name="userSearch" autoComplete="off"
                       value={userSearch}
                       onChange={(event) => {
                         setUserSearch(event.target.value);
@@ -2453,7 +2761,7 @@ function App() {
                       }}
                       placeholder="Search name, username, email"
                     />
-                    <select
+                    <select name="userPageSize" autoComplete="off"
                       value={userPageSize}
                       onChange={(event) => {
                         setUserPageSize(Number(event.target.value));
@@ -2493,7 +2801,7 @@ function App() {
                               </td>
                               <td>{user.email}</td>
                               <td>
-                                <select
+                                <select name="status" autoComplete="off"
                                   value={user.status}
                                   onChange={(event) =>
                                     void updateUserStatus(user.id, event.target.value)
@@ -2510,7 +2818,7 @@ function App() {
                                   : "No role assigned"}
                               </td>
                               <td>
-                                <select
+                                <select name="role" autoComplete="off"
                                   defaultValue=""
                                   onChange={(event) => {
                                     if (event.target.value)
@@ -2588,7 +2896,7 @@ function App() {
                     </div>
                     <label>
                       Role name
-                      <input
+                      <input name="newRoleName" autoComplete="off"
                         value={newRoleName}
                         onChange={(event) => setNewRoleName(event.target.value)}
                         placeholder="Supervisor"
@@ -2615,7 +2923,7 @@ function App() {
                     <div className="permission-list">
                       {permissions.map((permission) => (
                         <label className="permission-toggle" key={permission}>
-                          <input
+                          <input name="permission" autoComplete="off"
                             type="checkbox"
                             checked={rolePermissions.includes(permission)}
                             onChange={(event) =>
@@ -2634,7 +2942,7 @@ function App() {
                     <span>{filteredRoles.length} entries</span>
                   </div>
                   <div className="unit-toolbar roles-toolbar">
-                    <input
+                    <input name="roleSearch" autoComplete="off"
                       value={roleSearch}
                       onChange={(event) => {
                         setRoleSearch(event.target.value);
@@ -2642,7 +2950,7 @@ function App() {
                       }}
                       placeholder="Search role"
                     />
-                    <select
+                    <select name="rolePageSize" autoComplete="off"
                       value={rolePageSize}
                       onChange={(event) => {
                         setRolePageSize(Number(event.target.value));
@@ -2743,7 +3051,7 @@ function App() {
                     </div>
                     <label>
                       Name
-                      <input
+                      <input name="name" autoComplete="off"
                         value={expenseCategoryForm.name}
                         onChange={(event) =>
                           setExpenseCategoryForm((current) => ({
@@ -2766,7 +3074,7 @@ function App() {
                     <span>{filteredExpenseCategories.length} entries</span>
                   </div>
                   <div className="unit-toolbar expenses-toolbar">
-                    <input
+                    <input name="expenseSearch" autoComplete="off"
                       value={expenseSearch}
                       onChange={(event) => {
                         setExpenseSearch(event.target.value);
@@ -2774,7 +3082,7 @@ function App() {
                       }}
                       placeholder="Search category"
                     />
-                    <select
+                    <select name="expensePageSize" autoComplete="off"
                       value={expensePageSize}
                       onChange={(event) => {
                         setExpensePageSize(Number(event.target.value));
@@ -2857,55 +3165,101 @@ function App() {
               </p>
             </div>
             <div className="report-controls">
-              <select value={reportPageSize} onChange={(event) => { setReportPageSize(Number(event.target.value)); setReportPage(1); }}>
-                <option value="10">10 entries</option>
-                <option value="25">25 entries</option>
-                <option value="50">50 entries</option>
-              </select>
+              {reportMode !== "cashflow" && !(reportMode === "tenants" && selectedBuildingID !== "hq") && (
+                <input name="reportSearch" autoComplete="off"
+                  className="report-search"
+                  value={reportSearch}
+                  onChange={(event) => { setReportSearch(event.target.value); setReportPage(1); }}
+                  placeholder={reportMode === "tenants" ? "Search name or phone" : reportMode === "transactions" ? "Search tenant, room, reference" : reportMode === "expenses" ? "Search category, notes, reference" : reportMode === "rent" ? "Search tenant, room, status" : "Search"}
+                />
+              )}
+              {(reportMode === "transactions" || reportMode === "expenses" || reportMode === "rent") && (
+                <>
+                  <input name="reportDateFrom" autoComplete="off" type="date" value={reportDateFrom} onChange={(event) => { setReportDateFrom(event.target.value); setReportPage(1); }} aria-label="From date" />
+                  <input name="reportDateTo" autoComplete="off" type="date" value={reportDateTo} onChange={(event) => { setReportDateTo(event.target.value); setReportPage(1); }} aria-label="To date" />
+                </>
+              )}
+              {!(reportMode === "tenants" && selectedBuildingID !== "hq") && (
+                <select name="reportPageSize" autoComplete="off" value={reportPageSize} onChange={(event) => { setReportPageSize(Number(event.target.value)); setReportPage(1); }}>
+                  <option value="10">10 entries</option>
+                  <option value="25">25 entries</option>
+                  <option value="50">50 entries</option>
+                </select>
+              )}
+              <button type="button" className="secondary-button report-print-button" onClick={handleReportPrint}>Print</button>
             </div>
-            {reportMode === "expenses" && (
-              <form className="panel form-panel report-expense-form" onSubmit={handleExpenseSubmit}>
-                <div className="section-heading"><h2>Record expense</h2><span>{selectedBuildingID === "hq" ? "All buildings" : selectedBuilding?.name}</span></div>
-                <div className="inline-fields">
-                  {selectedBuildingID === "hq" && <label>Building<select value={expenseForm.building_id} onChange={(event) => setExpenseForm((current) => ({ ...current, building_id: event.target.value }))} required><option value="">Select building</option>{buildings.map((building) => <option key={building.id} value={building.id}>{building.name}</option>)}</select></label>}
-                  <label>Category<select value={expenseForm.category_id} onChange={(event) => setExpenseForm((current) => ({ ...current, category_id: event.target.value }))} required><option value="">Select category</option>{expenseCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
-                  <label>Amount<input inputMode="decimal" value={expenseForm.amount} onChange={(event) => setExpenseForm((current) => ({ ...current, amount: formatAmount(event.target.value) }))} required /></label>
-                  <label>Date<input type="date" value={expenseForm.expense_date} onChange={(event) => setExpenseForm((current) => ({ ...current, expense_date: event.target.value }))} required /></label>
-                </div>
-                <div className="inline-fields"><label>Reference<input value={expenseForm.reference} onChange={(event) => setExpenseForm((current) => ({ ...current, reference: event.target.value }))} /></label><label>Notes<input value={expenseForm.notes} onChange={(event) => setExpenseForm((current) => ({ ...current, notes: event.target.value }))} /></label></div>
-                <button className="primary-button" type="submit">Save expense</button>
-              </form>
-            )}
             {reportMode === "tenants" && (
               <div className="panel list-panel report-panel">
-                <div className="section-heading"><h2>{selectedBuildingID === "hq" ? "All tenants by building" : "Tenant statement"}</h2><span>{tenants.length} entries</span></div>
-                <div className="unit-table-wrap"><table className="unit-table report-table"><thead><tr><th>No.</th><th>Tenant</th><th>Phone</th>{selectedBuildingID === "hq" && <th>Building</th>}<th>Units</th><th>Active contracts</th><th>Total rent</th></tr></thead><tbody>
-                  {tenants.length === 0 ? <tr><td colSpan={selectedBuildingID === "hq" ? 7 : 6}>No tenants found.</td></tr> : reportSlice(tenants).map((tenant, index) => {
-                    const tenantContracts = contracts.filter((contract) => String(contract.tenant_id) === String(tenant.id) && contract.status === "Active");
-                    const tenantUnits = tenantContracts.map((contract) => units.find((unit) => String(unit.id) === String(contract.unit_id))?.number).filter(Boolean);
-                    const building = buildings.find((item) => String(item.id) === String(tenant.building_id));
-                    return <tr key={tenant.id}><td>{(reportPage - 1) * reportPageSize + index + 1}</td><td>{tenant.full_name || tenant.company_name || "Unnamed tenant"}</td><td>{tenant.phone || "-"}</td>{selectedBuildingID === "hq" && <td>{building?.name || "-"}</td>}<td>{tenantUnits.length ? tenantUnits.join(", ") : "-"}</td><td>{tenantContracts.length}</td><td>{formatAmount(tenantContracts.reduce((total, contract) => total + contract.monthly_rent, 0))}</td></tr>;
-                  })}
-                </tbody></table></div>
-                <div className="pagination"><span>Showing {reportSlice(tenants).length ? (reportPage - 1) * reportPageSize + 1 : 0} to {Math.min(reportPage * reportPageSize, tenants.length)} of {tenants.length}</span><div><button type="button" disabled={reportPage === 1} onClick={() => setReportPage((page) => page - 1)}>Previous</button><strong>{reportPage}</strong><button type="button" disabled={reportPage >= reportPageCount(tenants)} onClick={() => setReportPage((page) => page + 1)}>Next</button></div></div>
+                <div className="report-controls tenant-select-controls">
+                  <select name="reportTenantID" autoComplete="off" value={reportTenantID} onChange={(event) => { const id = event.target.value; setReportPage(1); if (selectedBuildingID === "hq") { setReportTenantID(id); return; } if (id) { goTo(`/reports/tenant-statement/${id}`); } else { goTo("/reports/tenants"); } }}>
+                    <option value="">{selectedBuildingID === "hq" ? "All tenants" : "Select tenant…"}</option>
+                    {tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.full_name || tenant.company_name || "Unnamed tenant"}</option>)}
+                  </select>
+                </div>
+                {selectedBuildingID === "hq" ? (
+                  <>
+                    <div className="section-heading"><h2>All tenants by building</h2><span>{filteredReportTenants.length} {filteredReportTenants.length === 1 ? "entry" : "entries"}</span></div>
+                    <div className="unit-table-wrap"><table className="unit-table report-table"><thead><tr><th>No.</th><th>Tenant</th><th>Phone</th><th>Building</th><th>Rooms</th><th>Active contracts</th><th>Total rent</th></tr></thead><tbody>
+                      {filteredReportTenants.length === 0 ? <tr><td colSpan={7}>No tenants found.</td></tr> : reportSlice(filteredReportTenants).map((tenant, index) => {
+                        const tenantContracts = contracts.filter((contract) => String(contract.tenant_id) === String(tenant.id) && contract.status === "Active");
+                        const tenantUnits = tenantContracts.map((contract) => units.find((unit) => String(unit.id) === String(contract.unit_id))?.number).filter(Boolean);
+                        const building = buildings.find((item) => String(item.id) === String(tenant.building_id));
+                        return <tr key={tenant.id}><td>{(reportPage - 1) * reportPageSize + index + 1}</td><td>{tenant.full_name || tenant.company_name || "Unnamed tenant"}</td><td>{tenant.phone || "-"}</td><td>{building?.name || "-"}</td><td>{tenantUnits.length ? tenantUnits.join(", ") : "-"}</td><td>{tenantContracts.length}</td><td>{formatAmount(tenantContracts.reduce((total, contract) => total + contract.monthly_rent, 0))}</td></tr>;
+                      })}
+                    </tbody></table></div>
+                    <div className="pagination"><span>Showing {reportSlice(filteredReportTenants).length ? (reportPage - 1) * reportPageSize + 1 : 0} to {Math.min(reportPage * reportPageSize, filteredReportTenants.length)} of {filteredReportTenants.length}</span><div><button type="button" disabled={reportPage === 1} onClick={() => setReportPage((page) => page - 1)}>Previous</button><strong>{reportPage}</strong><button type="button" disabled={reportPage >= reportPageCount(filteredReportTenants)} onClick={() => setReportPage((page) => page + 1)}>Next</button></div></div>
+                  </>
+                ) : reportTenantID ? (() => {
+                  const tenant = tenants.find((item) => String(item.id) === reportTenantID);
+                  if (!tenant) return <p className="report-empty">Tenant not found in this building.</p>;
+                  const tenantInvoices = invoices.filter((invoice) => String(invoice.tenant_id) === reportTenantID);
+                  const tenantPayments = payments.filter((payment) => String(payment.tenant_id) === reportTenantID);
+                  const invoicedTotal = tenantInvoices.reduce((total, invoice) => total + invoice.amount, 0);
+                  const paidTotal = tenantPayments.reduce((total, payment) => total + payment.amount, 0);
+                  const balanceTotal = Math.max(0, invoicedTotal - paidTotal);
+                  const entries = [
+                    ...tenantInvoices.map((invoice) => ({ id: `inv-${invoice.id}`, date: invoice.issue_date, agreement: invoice.number, room: units.find((unit) => String(unit.id) === String(invoice.unit_id))?.number || "-", receipt: "-", particular: "INVOICE", credit: 0, debit: invoice.amount })),
+                    ...tenantPayments.map((payment) => ({ id: `pay-${payment.id}`, date: payment.payment_date, agreement: "-", room: units.find((unit) => String(unit.id) === String(payment.unit_id))?.number || "-", receipt: payment.receipt_number || payment.payment_reference || "-", particular: `PAID (${(payment.payment_method || "").toUpperCase()})`, credit: payment.amount, debit: 0 })),
+                  ].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+                  let running = 0;
+                  const ledger = entries.map((entry) => { running += entry.debit - entry.credit; return { ...entry, balance: Math.max(0, running) }; });
+                  return (
+                    <div className="tenant-statement-detail">
+                      <div className="section-heading"><h2>Tenant statement · {tenant.full_name || tenant.company_name || "Tenant"}</h2><div className="section-actions"><span>Balance {formatAmount(balanceTotal)}</span><button type="button" className="secondary-button" onClick={() => printTenantStatement(tenant)}>Print</button></div></div>
+                      <p className="statement-meta">Tenant ID: <strong>{tenant.id_number || tenant.phone || "-"}</strong> · Mobile: <strong>{tenant.phone || "-"}</strong> · TIN: {tenant.registration_ref || "-"} · NIDA: {tenant.id_number || "-"}</p>
+                      <div className="amount-summary">
+                        <div className="amount-card"><span>Invoiced</span><strong>{formatAmount(invoicedTotal)}</strong></div>
+                        <div className="amount-card"><span>Paid</span><strong>{formatAmount(paidTotal)}</strong></div>
+                        <div className="amount-card"><span>Balance</span><strong>{formatAmount(balanceTotal)}</strong></div>
+                      </div>
+                      <div className="unit-table-wrap"><table className="unit-table report-table"><thead><tr><th>Agreement ID</th><th>Date</th><th>Room</th><th>Receipt No</th><th>Particular</th><th>Credit</th><th>Debit</th><th>Balance</th></tr></thead><tbody>
+                        {ledger.length === 0 ? <tr><td colSpan={8}>No statement activity for this tenant.</td></tr> : ledger.map((row) => (
+                          <tr key={row.id}><td>{row.agreement}</td><td>{dateOnly(row.date)}</td><td>{row.room}</td><td>{row.receipt}</td><td>{row.particular}</td><td>{row.credit ? formatAmount(row.credit) : "-"}</td><td>{row.debit ? formatAmount(row.debit) : "-"}</td><td>{formatAmount(row.balance)}</td></tr>
+                        ))}
+                      </tbody></table></div>
+                    </div>
+                  );
+                })() : (
+                  <p className="report-empty">Select a tenant from the dropdown above to open their statement.</p>
+                )}
               </div>
             )}
             {reportMode === "transactions" && (
               <div className="panel list-panel report-panel">
-                <div className="section-heading"><h2>Transaction statement</h2><span>Total {formatAmount(scopedPayments.reduce((total, payment) => total + payment.amount, 0))}</span></div>
-                <div className="unit-table-wrap"><table className="unit-table report-table"><thead><tr><th>No.</th><th>Date</th><th>Tenant</th><th>Unit</th><th>Invoice</th><th>Reference</th><th>Method</th><th>Amount</th></tr></thead><tbody>
-                  {scopedPayments.length === 0 ? <tr><td colSpan={8}>No transactions recorded.</td></tr> : reportSlice(scopedPayments).map((payment, index) => { const tenant = tenants.find((item) => String(item.id) === String(payment.tenant_id)); const unit = units.find((item) => String(item.id) === String(payment.unit_id)); const invoice = invoices.find((item) => String(item.id) === String(payment.invoice_id)); return <tr key={payment.id}><td>{(reportPage - 1) * reportPageSize + index + 1}</td><td>{dateOnly(payment.payment_date)}</td><td>{tenant?.full_name || tenant?.company_name || "-"}</td><td>{unit?.number || "-"}</td><td>{invoice?.number || payment.invoice_id}</td><td>{payment.payment_reference}</td><td>{payment.payment_method}</td><td>{formatAmount(payment.amount)}</td></tr>; })}
+                <div className="section-heading"><h2>Transaction statement</h2><span>Total {formatAmount(filteredReportPaymentsTotal)}</span></div>
+                <div className="unit-table-wrap"><table className="unit-table report-table"><thead><tr><th>No.</th><th>Date</th><th>Tenant</th><th>Room</th><th>Invoice</th><th>Reference</th><th>Method</th><th>Amount</th></tr></thead><tbody>
+                  {filteredReportPayments.length === 0 ? <tr><td colSpan={8}>No transactions match these filters.</td></tr> : reportSlice(filteredReportPayments).map((payment, index) => { const tenant = tenants.find((item) => String(item.id) === String(payment.tenant_id)); const unit = units.find((item) => String(item.id) === String(payment.unit_id)); const invoice = invoices.find((item) => String(item.id) === String(payment.invoice_id)); return <tr key={payment.id}><td>{(reportPage - 1) * reportPageSize + index + 1}</td><td>{dateOnly(payment.payment_date)}</td><td>{tenant?.full_name || tenant?.company_name || "-"}</td><td>{unit?.number || "-"}</td><td>{invoice?.number || payment.invoice_id}</td><td>{payment.payment_reference}</td><td>{payment.payment_method}</td><td>{formatAmount(payment.amount)}</td></tr>; })}
                 </tbody></table></div>
-                <div className="pagination"><span>Showing {reportSlice(scopedPayments).length ? (reportPage - 1) * reportPageSize + 1 : 0} to {Math.min(reportPage * reportPageSize, scopedPayments.length)} of {scopedPayments.length}</span><div><button type="button" disabled={reportPage === 1} onClick={() => setReportPage((page) => page - 1)}>Previous</button><strong>{reportPage}</strong><button type="button" disabled={reportPage >= reportPageCount(scopedPayments)} onClick={() => setReportPage((page) => page + 1)}>Next</button></div></div>
+                <div className="pagination"><span>Showing {reportSlice(filteredReportPayments).length ? (reportPage - 1) * reportPageSize + 1 : 0} to {Math.min(reportPage * reportPageSize, filteredReportPayments.length)} of {filteredReportPayments.length}</span><div><button type="button" disabled={reportPage === 1} onClick={() => setReportPage((page) => page - 1)}>Previous</button><strong>{reportPage}</strong><button type="button" disabled={reportPage >= reportPageCount(filteredReportPayments)} onClick={() => setReportPage((page) => page + 1)}>Next</button></div></div>
               </div>
             )}
             {reportMode === "expenses" && (
               <div className="panel list-panel report-panel">
-                <div className="section-heading"><h2>Expenses statement</h2><span>Total {formatAmount(totalExpenses)}</span></div>
+                <div className="section-heading"><h2>Expenses statement</h2><span>Total {formatAmount(filteredReportExpensesTotal)}</span></div>
                 <div className="unit-table-wrap"><table className="unit-table report-table"><thead><tr><th>No.</th><th>Date</th><th>Building</th><th>Category</th><th>Reference</th><th>Notes</th><th>Amount</th></tr></thead><tbody>
-                  {scopedExpenses.length === 0 ? <tr><td colSpan={7}>No expenses recorded.</td></tr> : reportSlice(scopedExpenses).map((expense, index) => { const category = expenseCategories.find((item) => String(item.id) === String(expense.category_id)); const building = buildings.find((item) => String(item.id) === String(expense.building_id)); return <tr key={expense.id}><td>{(reportPage - 1) * reportPageSize + index + 1}</td><td>{dateOnly(expense.expense_date)}</td><td>{building?.name || "-"}</td><td>{category?.name || "-"}</td><td>{expense.reference || "-"}</td><td>{expense.notes || "-"}</td><td>{formatAmount(expense.amount)}</td></tr>; })}
-                </tbody><tfoot><tr><td colSpan={6}>Total expenses</td><td>{formatAmount(totalExpenses)}</td></tr></tfoot></table></div>
-                <div className="pagination"><span>Showing {reportSlice(scopedExpenses).length ? (reportPage - 1) * reportPageSize + 1 : 0} to {Math.min(reportPage * reportPageSize, scopedExpenses.length)} of {scopedExpenses.length}</span><div><button type="button" disabled={reportPage === 1} onClick={() => setReportPage((page) => page - 1)}>Previous</button><strong>{reportPage}</strong><button type="button" disabled={reportPage >= reportPageCount(scopedExpenses)} onClick={() => setReportPage((page) => page + 1)}>Next</button></div></div>
+                  {filteredReportExpenses.length === 0 ? <tr><td colSpan={7}>No expenses match these filters.</td></tr> : reportSlice(filteredReportExpenses).map((expense, index) => { const category = expenseCategories.find((item) => String(item.id) === String(expense.category_id)); const building = buildings.find((item) => String(item.id) === String(expense.building_id)); return <tr key={expense.id}><td>{(reportPage - 1) * reportPageSize + index + 1}</td><td>{dateOnly(expense.expense_date)}</td><td>{building?.name || "-"}</td><td>{category?.name || "-"}</td><td>{expense.reference || "-"}</td><td>{expense.notes || "-"}</td><td>{formatAmount(expense.amount)}</td></tr>; })}
+                </tbody><tfoot><tr><td colSpan={6}>Total expenses</td><td>{formatAmount(filteredReportExpensesTotal)}</td></tr></tfoot></table></div>
+                <div className="pagination"><span>Showing {reportSlice(filteredReportExpenses).length ? (reportPage - 1) * reportPageSize + 1 : 0} to {Math.min(reportPage * reportPageSize, filteredReportExpenses.length)} of {filteredReportExpenses.length}</span><div><button type="button" disabled={reportPage === 1} onClick={() => setReportPage((page) => page - 1)}>Previous</button><strong>{reportPage}</strong><button type="button" disabled={reportPage >= reportPageCount(filteredReportExpenses)} onClick={() => setReportPage((page) => page + 1)}>Next</button></div></div>
               </div>
             )}
             {reportMode === "cashflow" && (
@@ -2916,11 +3270,11 @@ function App() {
             )}
             {reportMode === "rent" && (
               <div className="panel list-panel report-panel">
-                <div className="section-heading"><h2>Monthly rent report</h2><span>Total {formatAmount(totalContractRent)}</span></div>
-                <div className="unit-table-wrap"><table className="unit-table report-table"><thead><tr><th>No.</th><th>Tenant</th><th>Unit</th><th>Start</th><th>End</th><th>Monthly rent</th><th>Status</th></tr></thead><tbody>
-                  {scopedContracts.length === 0 ? <tr><td colSpan={7}>No contracts found.</td></tr> : reportSlice(scopedContracts).map((contract, index) => { const tenant = tenants.find((item) => String(item.id) === String(contract.tenant_id)); const unit = units.find((item) => String(item.id) === String(contract.unit_id)); return <tr key={contract.id}><td>{(reportPage - 1) * reportPageSize + index + 1}</td><td>{tenant?.full_name || tenant?.company_name || "-"}</td><td>{unit?.number || "-"}</td><td>{dateOnly(contract.start_date)}</td><td>{dateOnly(contract.end_date)}</td><td>{formatAmount(contract.monthly_rent)}</td><td><span className={`table-status ${contract.status.toLowerCase()}`}>{contract.status}</span></td></tr>; })}
-                </tbody><tfoot><tr><td colSpan={5}>Total monthly rent</td><td>{formatAmount(totalContractRent)}</td><td></td></tr></tfoot></table></div>
-                <div className="pagination"><span>Showing {reportSlice(scopedContracts).length ? (reportPage - 1) * reportPageSize + 1 : 0} to {Math.min(reportPage * reportPageSize, scopedContracts.length)} of {scopedContracts.length}</span><div><button type="button" disabled={reportPage === 1} onClick={() => setReportPage((page) => page - 1)}>Previous</button><strong>{reportPage}</strong><button type="button" disabled={reportPage >= reportPageCount(scopedContracts)} onClick={() => setReportPage((page) => page + 1)}>Next</button></div></div>
+                <div className="section-heading"><h2>Monthly rent report</h2><span>Total {formatAmount(filteredReportContractRent)}</span></div>
+                <div className="unit-table-wrap"><table className="unit-table report-table"><thead><tr><th>No.</th><th>Tenant</th><th>Room</th><th>Start</th><th>End</th><th>Monthly rent</th><th>Status</th></tr></thead><tbody>
+                  {filteredReportContracts.length === 0 ? <tr><td colSpan={7}>No contracts match these filters.</td></tr> : reportSlice(filteredReportContracts).map((contract, index) => { const tenant = tenants.find((item) => String(item.id) === String(contract.tenant_id)); const unit = units.find((item) => String(item.id) === String(contract.unit_id)); return <tr key={contract.id}><td>{(reportPage - 1) * reportPageSize + index + 1}</td><td>{tenant?.full_name || tenant?.company_name || "-"}</td><td>{unit?.number || "-"}</td><td>{dateOnly(contract.start_date)}</td><td>{dateOnly(contract.end_date)}</td><td>{formatAmount(contract.monthly_rent)}</td><td><span className={`table-status ${contract.status.toLowerCase()}`}>{contract.status}</span></td></tr>; })}
+                </tbody><tfoot><tr><td colSpan={5}>Total monthly rent</td><td>{formatAmount(filteredReportContractRent)}</td><td></td></tr></tfoot></table></div>
+                <div className="pagination"><span>Showing {reportSlice(filteredReportContracts).length ? (reportPage - 1) * reportPageSize + 1 : 0} to {Math.min(reportPage * reportPageSize, filteredReportContracts.length)} of {filteredReportContracts.length}</span><div><button type="button" disabled={reportPage === 1} onClick={() => setReportPage((page) => page - 1)}>Previous</button><strong>{reportPage}</strong><button type="button" disabled={reportPage >= reportPageCount(filteredReportContracts)} onClick={() => setReportPage((page) => page + 1)}>Next</button></div></div>
               </div>
             )}
           </div>
@@ -2932,7 +3286,7 @@ function App() {
               <button
                 className="secondary-button buildings-add-button"
                 type="button"
-                onClick={() => goTo("/buildings/new")}
+                onClick={() => { setEditingBuildingID(null); setForm(defaultForm); goTo("/buildings/new"); }}
               >
                 + Add building
               </button>
@@ -2940,12 +3294,13 @@ function App() {
             {buildingPageMode === "create" && (
               <form className="panel form-panel" onSubmit={handleSubmit}>
                 <div className="section-heading">
-                  <h2>Add building</h2>
+                  <h2>{editingBuildingID ? "Edit building" : "Add building"}</h2>
                   <button
                     className="secondary-button"
                     type="button"
                     onClick={() => {
                       setForm(defaultForm);
+                      setEditingBuildingID(null);
                       setFormError("");
                       goTo("/buildings");
                     }}
@@ -2955,7 +3310,7 @@ function App() {
                 </div>
                 <label>
                   Building name
-                  <input
+                  <input autoComplete="off"
                     name="name"
                     value={form.name}
                     onChange={handleChange}
@@ -2964,7 +3319,7 @@ function App() {
                 </label>
                 <label>
                   Building code
-                  <input
+                  <input autoComplete="off"
                     name="code"
                     value={form.code}
                     onChange={handleChange}
@@ -2973,7 +3328,7 @@ function App() {
                 </label>
                 <label>
                   Address
-                  <input
+                  <input autoComplete="off"
                     name="address"
                     value={form.address}
                     onChange={handleChange}
@@ -2982,7 +3337,7 @@ function App() {
                 </label>
                 <label>
                   Description
-                  <textarea
+                  <textarea autoComplete="off"
                     name="description"
                     value={form.description}
                     onChange={handleChange}
@@ -2991,18 +3346,19 @@ function App() {
                 </label>
                 <div className="inline-fields">
                   <label>
-                    Floors
-                    <input
+                    Floors above ground
+                    <input autoComplete="off"
                       type="number"
-                      min="1"
+                      min="0"
                       name="floors"
+                      disabled={Boolean(editingBuildingID)}
                       value={form.floors}
                       onChange={handleChange}
                     />
                   </label>
                   <label>
                     Status
-                    <select
+                    <select autoComplete="off"
                       name="status"
                       value={form.status}
                       onChange={handleChange}
@@ -3027,7 +3383,7 @@ function App() {
                   <span>{filteredBuildings.length} entries</span>
                 </div>
                 <div className="unit-toolbar building-toolbar">
-                  <input
+                  <input name="buildingSearch" autoComplete="off"
                     value={buildingSearch}
                     onChange={(event) => {
                       setBuildingSearch(event.target.value);
@@ -3035,7 +3391,7 @@ function App() {
                     }}
                     placeholder="Search name, code, address"
                   />
-                  <select
+                  <select name="buildingStatusFilter" autoComplete="off"
                     value={buildingStatusFilter}
                     onChange={(event) => {
                       setBuildingStatusFilter(event.target.value);
@@ -3047,7 +3403,7 @@ function App() {
                     <option>Maintenance</option>
                     <option>Closed</option>
                   </select>
-                  <select
+                  <select name="buildingPageSize" autoComplete="off"
                     value={buildingPageSize}
                     onChange={(event) => {
                       setBuildingPageSize(Number(event.target.value));
@@ -3070,12 +3426,13 @@ function App() {
                         <th>Floors</th>
                         <th>Description</th>
                         <th>Status</th>
+                        <th>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
                       {visibleBuildings.length === 0 ? (
                         <tr>
-                          <td colSpan={7}>No buildings match these filters.</td>
+                          <td colSpan={8}>No buildings match these filters.</td>
                         </tr>
                       ) : (
                         visibleBuildings.map((building, index) => (
@@ -3098,6 +3455,10 @@ function App() {
                               >
                                 {building.status}
                               </span>
+                            </td>
+                            <td>
+                              <button className="table-action edit" type="button" onClick={() => editBuilding(building)}>Edit</button>
+                              {!building.unit_count && <button className="table-action delete" type="button" onClick={() => void deleteBuilding(building)}>Delete</button>}
                             </td>
                           </tr>
                         ))
@@ -3147,21 +3508,21 @@ function App() {
               <button
                 className="secondary-button units-add-button"
                 type="button"
-                onClick={() => goTo("/units/new")}
+                onClick={() => goTo("/rooms/new")}
               >
-                + Add unit(s)
+                + Add room(s)
               </button>
             )}
             {unitPageMode === "create" && (
               <form className="panel form-panel" onSubmit={handleUnitSubmit}>
                 <div className="section-heading">
-                  <h2>{editingUnitID ? "Edit unit" : "Add units"}</h2>
+                  <h2>{editingUnitID ? "Edit room" : "Add rooms"}</h2>
                   <div>
                     {!editingUnitID && <button className="secondary-button" type="button" onClick={addUnitRow}>+ Add row</button>}
                     <button
                       className="secondary-button"
                       type="button"
-                      onClick={() => { setEditingUnitID(null); goTo("/units"); }}
+                      onClick={() => { setEditingUnitID(null); goTo("/rooms"); }}
                     >
                       Back to list
                     </button>
@@ -3175,7 +3536,7 @@ function App() {
                 {selectedBuildingID === "hq" && (
                   <label>
                     Building
-                    <select
+                    <select name="targetBuildingID" autoComplete="off"
                       value={targetBuildingID}
                       onChange={(event) => setTargetBuildingID(event.target.value)}
                       required
@@ -3192,15 +3553,15 @@ function App() {
                 <div className="unit-entry-list">
                   {unitRows.map((row, rowIndex) => (
                     <div className="unit-entry-row" key={rowIndex}>
-                      <input
+                      <input name="number" autoComplete="off"
                         value={row.number}
                         onChange={(event) =>
                           updateUnitRow(rowIndex, "number", event.target.value)
                         }
-                        placeholder="Unit no."
+                        placeholder="Room no."
                         required
                       />
-                      <select
+                      <select name="floor_id" autoComplete="off"
                         value={row.floor_id}
                         onChange={(event) =>
                           updateUnitRow(
@@ -3217,7 +3578,7 @@ function App() {
                           </option>
                         ))}
                       </select>
-                      <select
+                      <select name="type" autoComplete="off"
                         value={row.type}
                         onChange={(event) =>
                           updateUnitRow(rowIndex, "type", event.target.value)
@@ -3227,7 +3588,7 @@ function App() {
                         <option>Commercial</option>
                         <option>Service</option>
                       </select>
-                      <input
+                      <input onFocus={(event) => event.target.select()} name="base_rent" autoComplete="off"
                         inputMode="decimal"
                         value={row.base_rent}
                         onChange={(event) =>
@@ -3251,23 +3612,24 @@ function App() {
                     </div>
                   ))}
                 </div>
-                <button className="primary-button" type="submit">{editingUnitID ? "Save changes" : "Save unit"}</button>
+                <button className="primary-button" type="submit">{editingUnitID ? "Save changes" : "Save room"}</button>
               </form>
             )}
             {unitPageMode === "rent" && (
               <form className="panel form-panel rent-panel" onSubmit={handleContractSubmit}>
                 <div className="section-heading">
-                  <h2>Rent unit</h2>
-                  <button className="secondary-button" type="button" onClick={() => { setRentUnitID(null); goTo("/units"); }}>Back to list</button>
+                  <h2>Rent room</h2>
+                  <button className="secondary-button" type="button" onClick={() => { setRentUnitID(null); goTo("/rooms"); }}>Back to list</button>
                 </div>
-                <p className="empty-state">{selectedBuilding?.name} · Unit {units.find((unit) => unit.id === rentUnitID)?.number}</p>
-                <label>Tenant<select name="tenant_id" value={contractForm.tenant_id} onChange={handleContractChange} required><option value="">Select tenant</option>{tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.full_name || tenant.company_name}</option>)}</select></label>
-                <div className="inline-fields"><label>Start date<input type="date" name="start_date" value={contractForm.start_date} onChange={handleContractChange} required /></label><label>Period (months)<input type="number" min="1" name="period" value={contractForm.period} onChange={handleContractChange} required /></label></div>
-                <div className="inline-fields"><label>End date<input type="date" value={calculatedEndDate} readOnly /></label><label>Required monthly rent<input inputMode="decimal" value={contractForm.monthly_rent} readOnly /></label></div>
-                <div className="inline-fields"><label>Prepaid amount<input inputMode="decimal" name="prepaid_amount" value={contractForm.prepaid_amount} onChange={(event) => setContractForm((current) => ({ ...current, prepaid_amount: formatAmount(event.target.value) }))} /><small className="field-help">Amount paid now. Enter 0 when no payment is received.</small></label><label>Total amount<input value={formatAmount(totalRent)} readOnly /></label></div>
-                <label>Balance<input value={formatAmount(balanceAmount)} readOnly /></label>
-                <div className="inline-fields"><label>Payment method<select name="payment_method" value={contractForm.payment_method} onChange={handleContractChange}><option>Bank Transfer</option><option>Cash</option><option>Mobile Money</option><option>Cheque</option></select></label><label>Payment frequency<select name="payment_frequency" value={contractForm.payment_frequency} onChange={handleContractChange}><option>Monthly</option><option>Every 3 months</option><option>Every 6 months</option><option>Yearly</option></select></label></div>
-                <label>Notes<textarea name="notes" value={contractForm.notes} onChange={handleContractChange} placeholder="Lease notes" /></label>
+                <p className="empty-state">{selectedBuilding?.name} · Room {units.find((unit) => unit.id === rentUnitID)?.number}</p>
+                <label>Tenant<select autoComplete="off" name="tenant_id" value={contractForm.tenant_id} onChange={handleContractChange} required><option value="">Select tenant</option>{tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.full_name || tenant.company_name}</option>)}</select></label>
+                <div className="inline-fields"><label>Start date<input autoComplete="off" type="date" name="start_date" value={contractForm.start_date} onChange={handleContractChange} required /></label><label>Period (months)<input autoComplete="off" type="number" min="1" name="period" value={contractForm.period} onChange={handleContractChange} required /></label></div>
+                <div className="inline-fields"><label>End date<input name="end_date" autoComplete="off" type="date" value={calculatedEndDate} readOnly /></label><label>Required monthly rent<input name="monthly_rent" autoComplete="off" inputMode="decimal" value={contractForm.monthly_rent} readOnly /></label></div>
+                <div className="inline-fields"><label>Prepaid amount<input onFocus={(event) => event.target.select()} autoComplete="off" inputMode="decimal" name="prepaid_amount" value={contractForm.prepaid_amount} onChange={(event) => setContractForm((current) => ({ ...current, prepaid_amount: formatAmount(event.target.value) }))} /><small className="field-help">Amount paid now. Enter 0 when no payment is received.</small></label><label>Total amount<input name="total_amount" autoComplete="off" value={formatAmount(totalRent)} readOnly /></label></div>
+                <label>Balance<input name="balance" autoComplete="off" value={formatAmount(balanceAmount)} readOnly /></label>
+                <div className="inline-fields"><label>Payment date<input autoComplete="off" type="date" name="payment_date" value={contractForm.payment_date} onChange={handleContractChange} required /></label><label>Payment method<select autoComplete="off" name="payment_method" value={contractForm.payment_method} onChange={handleContractChange}><option>Bank Transfer</option><option>Cash</option><option>Mobile Money</option><option>Cheque</option></select></label></div>
+                <label>Payment frequency<select autoComplete="off" name="payment_frequency" value={contractForm.payment_frequency} onChange={handleContractChange}><option>Monthly</option><option>Every 3 months</option><option>Every 6 months</option><option>Yearly</option></select></label>
+                <label>Notes<textarea autoComplete="off" name="notes" value={contractForm.notes} onChange={handleContractChange} placeholder="Lease notes" /></label>
                 <button className="primary-button" type="submit">Create contract</button>
               </form>
             )}
@@ -3275,14 +3637,14 @@ function App() {
               <div className="section-heading">
                 <h2>
                   {selectedBuilding
-                    ? `${selectedBuilding.name} units`
-                    : "Units"}
+                    ? `${selectedBuilding.name} rooms`
+                    : "Rooms"}
                 </h2>
                 <span>{filteredUnits.length} entries</span>
               </div>
               <>
                 <div className="unit-toolbar">
-                  <input
+                  <input name="unitSearch" autoComplete="off"
                     value={unitSearch}
                     onChange={(event) => {
                       setUnitSearch(event.target.value);
@@ -3290,7 +3652,7 @@ function App() {
                     }}
                     placeholder="Search room number"
                   />
-                  <select
+                  <select name="unitFloorFilter" autoComplete="off"
                     value={unitFloorFilter}
                     onChange={(event) => {
                       setUnitFloorFilter(event.target.value);
@@ -3304,7 +3666,7 @@ function App() {
                       </option>
                     ))}
                   </select>
-                  <select
+                  <select name="unitTypeFilter" autoComplete="off"
                     value={unitTypeFilter}
                     onChange={(event) => {
                       setUnitTypeFilter(event.target.value);
@@ -3316,7 +3678,7 @@ function App() {
                     <option>Commercial</option>
                     <option>Service</option>
                   </select>
-                  <select
+                  <select name="unitStatusFilter" autoComplete="off"
                     value={unitStatusFilter}
                     onChange={(event) => {
                       setUnitStatusFilter(event.target.value);
@@ -3329,7 +3691,7 @@ function App() {
                     <option>Reserved</option>
                     <option>Maintenance</option>
                   </select>
-                  <select
+                  <select name="unitPageSize" autoComplete="off"
                     value={unitPageSize}
                     onChange={(event) => {
                       setUnitPageSize(Number(event.target.value));
@@ -3358,7 +3720,7 @@ function App() {
                     <tbody>
                       {visibleUnits.length === 0 ? (
                         <tr>
-                          <td colSpan={selectedBuildingID === "hq" ? 8 : 7}>No units match these filters.</td>
+                          <td colSpan={selectedBuildingID === "hq" ? 8 : 7}>No rooms match these filters.</td>
                         </tr>
                       ) : (
                         visibleUnits.map((unit, index) => (
@@ -3457,7 +3819,7 @@ function App() {
                 </p>
                 <label>
                   Room
-                  <select name="unit_id" value={proformaForm.unit_id} onChange={handleProformaChange} required>
+                  <select autoComplete="off" name="unit_id" value={proformaForm.unit_id} onChange={handleProformaChange} required>
                     <option value="">Choose room</option>
                     {units.filter((unit) => unit.status === "Vacant").map((unit) => (
                       <option key={unit.id} value={unit.id}>{unit.number}</option>
@@ -3466,36 +3828,36 @@ function App() {
                 </label>
                 <label>
                   Monthly price
-                  <input value={proformaForm.unit_id ? formatAmount(units.find((unit) => String(unit.id) === proformaForm.unit_id)?.base_rent ?? 0) : ""} readOnly />
+                  <input name="unit_id" autoComplete="off" value={proformaForm.unit_id ? formatAmount(units.find((unit) => String(unit.id) === proformaForm.unit_id)?.base_rent ?? 0) : ""} readOnly />
                 </label>
                 <label>
                   Entry date
-                  <input type="date" name="start_date" value={proformaForm.start_date} onChange={handleProformaChange} required />
+                  <input autoComplete="off" type="date" name="start_date" value={proformaForm.start_date} onChange={handleProformaChange} required />
                 </label>
                 <label>
                   Period (months)
-                  <input type="number" min="1" name="period" value={proformaForm.period} onChange={handleProformaChange} required />
+                  <input autoComplete="off" type="number" min="1" name="period" value={proformaForm.period} onChange={handleProformaChange} required />
                 </label>
                 <label>
                   Ending date
-                  <input value={(() => { const start = new Date(`${proformaForm.start_date}T00:00:00`); const period = Math.max(1, Number(proformaForm.period) || 1); return proformaForm.start_date ? new Date(start.getFullYear(), start.getMonth() + period, start.getDate()).toISOString().slice(0, 10) : ""; })()} readOnly />
+                  <input name="end_date" autoComplete="off" value={(() => { const start = new Date(`${proformaForm.start_date}T00:00:00`); const period = Math.max(1, Number(proformaForm.period) || 1); return proformaForm.start_date ? localISODate(new Date(start.getFullYear(), start.getMonth() + period, start.getDate())) : ""; })()} readOnly />
                 </label>
                 <label>
                   Total amount
-                  <input value={formatAmount((units.find((unit) => String(unit.id) === proformaForm.unit_id)?.base_rent ?? 0) * (Number(proformaForm.period) || 1))} readOnly />
+                  <input name="total_amount" autoComplete="off" value={formatAmount((units.find((unit) => String(unit.id) === proformaForm.unit_id)?.base_rent ?? 0) * (Number(proformaForm.period) || 1))} readOnly />
                 </label>
                 <label>
                   Prepaid amount
-                  <input inputMode="decimal" name="prepaid_amount" value={proformaForm.prepaid_amount} onChange={handleProformaChange} />
+                  <input onFocus={(event) => event.target.select()} autoComplete="off" inputMode="decimal" name="prepaid_amount" value={proformaForm.prepaid_amount} onChange={handleProformaChange} />
                   <small className="field-help">If customer pays now, put amount here. (0 = no payment)</small>
                 </label>
                 <label>
                   Balance
-                  <input value={formatAmount(Math.max(0, (units.find((unit) => String(unit.id) === proformaForm.unit_id)?.base_rent ?? 0) * (Number(proformaForm.period) || 1) - amountNumber(proformaForm.prepaid_amount)))} readOnly />
+                  <input name="balance" autoComplete="off" value={formatAmount(Math.max(0, (units.find((unit) => String(unit.id) === proformaForm.unit_id)?.base_rent ?? 0) * (Number(proformaForm.period) || 1) - amountNumber(proformaForm.prepaid_amount)))} readOnly />
                 </label>
                 <label>
-                  Date
-                  <input type="date" name="issue_date" value={proformaForm.issue_date} onChange={handleProformaChange} required />
+                  Payment date
+                  <input autoComplete="off" type="date" name="issue_date" value={proformaForm.issue_date} onChange={handleProformaChange} required />
                 </label>
                 <button className="primary-button" type="submit">Generate invoice</button>
               </form>
@@ -3527,7 +3889,7 @@ function App() {
                 </div>
               <label>
                 Tenant type
-                <select
+                <select autoComplete="off"
                   name="type"
                   value={tenantForm.type}
                   onChange={handleTenantChange}
@@ -3540,7 +3902,7 @@ function App() {
                 <>
                   <label>
                     Full name
-                    <input
+                    <input autoComplete="name"
                       name="full_name"
                       value={tenantForm.full_name}
                       onChange={handleTenantChange}
@@ -3552,7 +3914,7 @@ function App() {
                 <>
                   <label>
                     Company name
-                    <input
+                    <input autoComplete="organization"
                       name="company_name"
                       value={tenantForm.company_name}
                       onChange={handleTenantChange}
@@ -3561,7 +3923,7 @@ function App() {
                   </label>
                   <label>
                     Contact person
-                    <input
+                    <input autoComplete="off"
                       name="contact_person"
                       value={tenantForm.contact_person}
                       onChange={handleTenantChange}
@@ -3572,7 +3934,7 @@ function App() {
               )}
               <label>
                 Phone
-                <input
+                <input autoComplete="tel"
                   name="phone"
                   value={tenantForm.phone}
                   onChange={handleTenantChange}
@@ -3581,7 +3943,7 @@ function App() {
               </label>
               <label>
                 Email
-                <input
+                <input autoComplete="email"
                   name="email"
                   value={tenantForm.email}
                   onChange={handleTenantChange}
@@ -3590,7 +3952,7 @@ function App() {
               </label>
               <label>
                 Address
-                <textarea
+                <textarea autoComplete="off"
                   name="address"
                   value={tenantForm.address}
                   onChange={handleTenantChange}
@@ -3599,7 +3961,7 @@ function App() {
               </label>
               <label>
                 ID / registration ref
-                <input
+                <input autoComplete="off"
                   name="id_number"
                   value={tenantForm.id_number}
                   onChange={handleTenantChange}
@@ -3618,7 +3980,7 @@ function App() {
                 <span>{filteredTenants.length} entries</span>
               </div>
               <div className="unit-toolbar tenant-toolbar">
-                <input
+                <input name="tenantSearch" autoComplete="off"
                   value={tenantSearch}
                   onChange={(event) => {
                     setTenantSearch(event.target.value);
@@ -3626,7 +3988,7 @@ function App() {
                   }}
                   placeholder="Search tenant"
                 />
-                <select
+                <select name="tenantTypeFilter" autoComplete="off"
                   value={tenantTypeFilter}
                   onChange={(event) => {
                     setTenantTypeFilter(event.target.value);
@@ -3637,7 +3999,7 @@ function App() {
                   <option>Person</option>
                   <option>Institution</option>
                 </select>
-                <select
+                <select name="tenantPageSize" autoComplete="off"
                   value={tenantPageSize}
                   onChange={(event) => {
                     setTenantPageSize(Number(event.target.value));
@@ -3751,7 +4113,7 @@ function App() {
                 const tenant = tenants.find((item) => String(item.id) === String(contract?.tenant_id));
                 const period = Number(contractUpgradeForm.period) || 0;
                 const currentEndDate = contract?.end_date ? new Date(`${dateOnly(contract.end_date)}T00:00:00`) : null;
-                const endDate = currentEndDate && period ? new Date(currentEndDate.getFullYear(), currentEndDate.getMonth() + period, currentEndDate.getDate()).toISOString().slice(0, 10) : "";
+                const endDate = currentEndDate && period ? localISODate(new Date(currentEndDate.getFullYear(), currentEndDate.getMonth() + period, currentEndDate.getDate())) : "";
                 const addedAmount = (contract?.monthly_rent ?? 0) * period;
                 return (
                   <form className="panel form-panel contract-upgrade-panel" onSubmit={handleContractUpgradeSubmit}>
@@ -3760,16 +4122,16 @@ function App() {
                       <p>{tenant?.full_name || tenant?.company_name || "Tenant"} · Room {unit?.number || "-"}</p>
                     </div>
                     <div className="upgrade-form-grid">
-                      <label><span>Room</span><input value={unit?.number || ""} readOnly /></label>
-                      <label><span>Monthly price</span><input value={formatAmount(contract?.monthly_rent ?? 0)} readOnly /></label>
-                      <label><span>Entry date</span><input value={dateOnly(contract?.start_date || "")} readOnly /></label>
-                      <label><span>Current ending date</span><input value={dateOnly(contract?.end_date || "")} readOnly /></label>
-                      <label><span>Add period (months)</span><select name="period" value={contractUpgradeForm.period} onChange={(event) => setContractUpgradeForm((current) => ({ ...current, period: event.target.value }))} required><option value="">Select months</option>{Array.from({ length: 24 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1} {index === 0 ? "month" : "months"}</option>)}</select></label>
-                      <label><span>New ending date</span><input value={endDate} placeholder="yyyy-mm-dd" readOnly /></label>
-                      <label><span>Total amount (added)</span><input value={period ? formatAmount(addedAmount) : ""} readOnly /></label>
-                      <label><span>Prepaid amount</span><span className="upgrade-control"><input inputMode="decimal" name="prepaid_amount" value={contractUpgradeForm.prepaid_amount} onChange={(event) => setContractUpgradeForm((current) => ({ ...current, prepaid_amount: formatAmount(event.target.value) }))} /><small className="field-help">0 = no payment</small></span></label>
-                      <label><span>Balance</span><input value={formatAmount(Math.max(0, addedAmount - amountNumber(contractUpgradeForm.prepaid_amount)))} readOnly /></label>
-                      <label><span>Date</span><input type="date" name="payment_date" value={contractUpgradeForm.payment_date} onChange={(event) => setContractUpgradeForm((current) => ({ ...current, payment_date: event.target.value }))} required /></label>
+                      <label><span>Room</span><input name="unit" autoComplete="off" value={unit?.number || ""} readOnly /></label>
+                      <label><span>Monthly price</span><input name="monthly_price" autoComplete="off" value={formatAmount(contract?.monthly_rent ?? 0)} readOnly /></label>
+                      <label><span>Entry date</span><input name="start_date" autoComplete="off" value={dateOnly(contract?.start_date || "")} readOnly /></label>
+                      <label><span>Current ending date</span><input name="current_end_date" autoComplete="off" value={dateOnly(contract?.end_date || "")} readOnly /></label>
+                      <label><span>Add period (months)</span><select autoComplete="off" name="period" value={contractUpgradeForm.period} onChange={(event) => setContractUpgradeForm((current) => ({ ...current, period: event.target.value }))} required><option value="">Select months</option>{Array.from({ length: 24 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1} {index === 0 ? "month" : "months"}</option>)}</select></label>
+                      <label><span>New ending date</span><input name="new_end_date" autoComplete="off" value={endDate} placeholder="yyyy-mm-dd" readOnly /></label>
+                      <label><span>Total amount (added)</span><input name="period" autoComplete="off" value={period ? formatAmount(addedAmount) : ""} readOnly /></label>
+                      <label><span>Prepaid amount</span><span className="upgrade-control"><input onFocus={(event) => event.target.select()} autoComplete="off" inputMode="decimal" name="prepaid_amount" value={contractUpgradeForm.prepaid_amount} onChange={(event) => setContractUpgradeForm((current) => ({ ...current, prepaid_amount: formatAmount(event.target.value) }))} /><small className="field-help">0 = no payment</small></span></label>
+                      <label><span>Balance</span><input name="balance" autoComplete="off" value={formatAmount(Math.max(0, addedAmount - amountNumber(contractUpgradeForm.prepaid_amount)))} readOnly /></label>
+                      <label><span>Date</span><input autoComplete="off" type="date" name="payment_date" value={contractUpgradeForm.payment_date} onChange={(event) => setContractUpgradeForm((current) => ({ ...current, payment_date: event.target.value }))} required /></label>
                     </div>
                     <div className="upgrade-actions"><button className="primary-button" type="submit">Save upgrade</button><button className="secondary-button" type="button" onClick={() => goTo("/contracts")}>Back</button></div>
                   </form>
@@ -3786,11 +4148,11 @@ function App() {
                   </p>
                   <label>
                     Document name
-                    <input value={documentName} onChange={(event) => setDocumentName(event.target.value)} placeholder="Signed lease agreement" />
+                    <input name="documentName" autoComplete="off" value={documentName} onChange={(event) => setDocumentName(event.target.value)} placeholder="Signed lease agreement" />
                   </label>
                   <label>
                     PDF or Word file
-                    <input type="file" required accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => setDocumentFile(event.target.files?.[0] ?? null)} />
+                    <input name="document_file" autoComplete="off" type="file" required accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document" onChange={(event) => setDocumentFile(event.target.files?.[0] ?? null)} />
                   </label>
                   <button className="primary-button" type="submit">Upload signed contract</button>
                 </form>
@@ -3802,7 +4164,7 @@ function App() {
                 <div className="section-heading"><h2>{contractPageMode === "edit" ? "Edit contract" : "Add contract"}</h2><button className="secondary-button" type="button" onClick={() => { setEditingContractID(null); setContractForm(defaultContractForm); goTo("/contracts"); }}>Back to list</button></div>
                 <label>
                   Tenant
-                  <select
+                  <select autoComplete="off"
                     name="tenant_id"
                     value={contractForm.tenant_id}
                     onChange={handleContractChange}
@@ -3817,14 +4179,14 @@ function App() {
                   </select>
                 </label>
                 <label>
-                  Unit
-                  <select
+                  Room
+                  <select autoComplete="off"
                     name="unit_id"
                     value={contractForm.unit_id}
                     onChange={handleContractChange}
                     disabled={contractPageMode === "edit"}
                   >
-                    <option value="">Select unit</option>
+                    <option value="">Select room</option>
                     {units.map((unit) => {
                       const building = buildings.find((b) => String(b.id) === String(unit.building_id));
                       return (
@@ -3838,7 +4200,7 @@ function App() {
                 <div className="inline-fields">
                   <label>
                     Contract type
-                    <select
+                    <select autoComplete="off"
                       name="contract_type"
                       value={contractForm.contract_type}
                       onChange={handleContractChange}
@@ -3850,7 +4212,7 @@ function App() {
                   </label>
                   <label>
                     Status
-                    <select
+                    <select autoComplete="off"
                       name="status"
                       value={contractForm.status}
                       onChange={handleContractChange}
@@ -3865,7 +4227,7 @@ function App() {
                 <div className="inline-fields">
                   <label>
                     Start date
-                    <input
+                    <input autoComplete="off"
                       type="date"
                       name="start_date"
                       value={contractForm.start_date}
@@ -3874,7 +4236,7 @@ function App() {
                   </label>
                   <label>
                     End date
-                    <input
+                    <input autoComplete="off"
                       type="date"
                       name="end_date"
                       value={contractForm.end_date}
@@ -3884,7 +4246,7 @@ function App() {
                 </div>
                 <label>
                   Monthly rent
-                  <input
+                  <input onFocus={(event) => event.target.select()} autoComplete="off"
                     inputMode="decimal"
                     name="monthly_rent"
                     value={contractForm.monthly_rent}
@@ -3899,7 +4261,7 @@ function App() {
                 {contractPageMode === "create" && (
                   <label>
                     Prepaid amount
-                    <input
+                    <input onFocus={(event) => event.target.select()} autoComplete="off"
                       inputMode="decimal"
                       name="prepaid_amount"
                       value={contractForm.prepaid_amount}
@@ -3908,10 +4270,16 @@ function App() {
                     <small className="field-help">Amount received now. Enter 0 when there is no prepayment.</small>
                   </label>
                 )}
+                {contractPageMode === "create" && (
+                  <label>
+                    Payment date
+                    <input autoComplete="off" type="date" name="payment_date" value={contractForm.payment_date} onChange={handleContractChange} required />
+                  </label>
+                )}
                 <div className="inline-fields">
                   <label>
                     Payment method
-                    <select
+                    <select autoComplete="off"
                       name="payment_method"
                       value={contractForm.payment_method}
                       onChange={handleContractChange}
@@ -3924,7 +4292,7 @@ function App() {
                   </label>
                   <label>
                     Payment frequency
-                    <select
+                    <select autoComplete="off"
                       name="payment_frequency"
                       value={contractForm.payment_frequency}
                       onChange={handleContractChange}
@@ -3938,7 +4306,7 @@ function App() {
                 </div>
                 <label>
                   Utilities responsibility
-                  <input
+                  <input autoComplete="off"
                     name="utility_responsibility"
                     value={contractForm.utility_responsibility}
                     onChange={handleContractChange}
@@ -3946,7 +4314,7 @@ function App() {
                 </label>
                 <label>
                   Lease terms
-                  <textarea
+                  <textarea autoComplete="off"
                     name="terms"
                     value={contractForm.terms}
                     onChange={handleContractChange}
@@ -3955,7 +4323,7 @@ function App() {
                 </label>
                 <label>
                   Notes
-                  <textarea
+                  <textarea autoComplete="off"
                     name="notes"
                     value={contractForm.notes}
                     onChange={handleContractChange}
@@ -3970,9 +4338,9 @@ function App() {
               <div className="panel list-panel">
                 <div className="section-heading"><h2>Contracts</h2><span>{filteredContracts.length} entries</span></div>
                 <div className="unit-toolbar contract-toolbar">
-                  <input value={contractSearch} onChange={(event) => { setContractSearch(event.target.value); setContractPage(1); }} placeholder="Search tenant or room" />
-                  <select value={contractStatusFilter} onChange={(event) => { setContractStatusFilter(event.target.value); setContractPage(1); }}><option>All</option><option>Active</option><option>Expired</option><option>Cancelled</option><option>Draft</option></select>
-                  <select value={contractPageSize} onChange={(event) => { setContractPageSize(Number(event.target.value)); setContractPage(1); }}><option value="10">10 entries</option><option value="25">25 entries</option><option value="50">50 entries</option></select>
+                  <input name="contractSearch" autoComplete="off" value={contractSearch} onChange={(event) => { setContractSearch(event.target.value); setContractPage(1); }} placeholder="Search tenant or room" />
+                  <select name="contractStatusFilter" autoComplete="off" value={contractStatusFilter} onChange={(event) => { setContractStatusFilter(event.target.value); setContractPage(1); }}><option>All</option><option>Active</option><option>Expired</option><option>Cancelled</option><option>Draft</option></select>
+                  <select name="contractPageSize" autoComplete="off" value={contractPageSize} onChange={(event) => { setContractPageSize(Number(event.target.value)); setContractPage(1); }}><option value="10">10 entries</option><option value="25">25 entries</option><option value="50">50 entries</option></select>
                 </div>
                 <div className="unit-table-wrap"><table className="unit-table contract-table"><thead><tr><th>No.</th><th>Customer</th><th>Room</th><th>Type</th><th>Start</th><th>End</th><th>Time left</th><th>Price</th><th>Invoice</th><th>Paid</th><th>Balance</th><th>Status</th><th>Actions</th></tr></thead><tbody>
                   {visibleContracts.length === 0 ? <tr><td colSpan={13}>No contracts match these filters.</td></tr> : visibleContracts.map((contract, index) => {
@@ -4004,24 +4372,24 @@ function App() {
                 <div className="section-heading"><h2>Record invoice payment</h2><button className="secondary-button" type="button" onClick={() => { setPayingInvoiceID(null); setPaymentForm(defaultPaymentForm); goTo("/invoices"); }}>Back to invoices</button></div>
                 <div className="payment-context">
                   <div><span>Customer</span><strong>{tenant?.full_name || tenant?.company_name || "-"}</strong></div>
-                  <div><span>Unit</span><strong>{unit?.number || "-"}</strong></div>
+                  <div><span>Room</span><strong>{unit?.number || "-"}</strong></div>
                   <div><span>Invoice</span><strong>{invoice?.number || "-"}</strong></div>
                   <div><span>Balance</span><strong>{formatAmount(balance)}</strong></div>
                 </div>
-                <label>Amount received<input name="amount" inputMode="decimal" value={paymentForm.amount} onChange={(event) => setPaymentForm((current) => ({ ...current, amount: formatAmount(event.target.value) }))} required /></label>
-                <div className="inline-fields"><label>Payment date<input name="payment_date" type="date" value={paymentForm.payment_date} onChange={handlePaymentChange} required /></label><label>Method<select name="payment_method" value={paymentForm.payment_method} onChange={handlePaymentChange}><option>Bank Transfer</option><option>Cash</option><option>Mobile Money</option><option>Card</option><option>Cheque</option></select></label></div>
-                <label>Payment reference<input name="payment_reference" value={paymentForm.payment_reference} onChange={handlePaymentChange} placeholder="Bank or receipt reference" required /></label>
-                <label>Receipt number<input name="receipt_number" value={paymentForm.receipt_number} onChange={handlePaymentChange} placeholder="Optional receipt number" /></label>
-                <label>Notes<textarea name="notes" value={paymentForm.notes} onChange={handlePaymentChange} placeholder="Optional payment notes" /></label>
+                <label>Amount received<input onFocus={(event) => event.target.select()} autoComplete="off" name="amount" inputMode="decimal" value={paymentForm.amount} onChange={(event) => setPaymentForm((current) => ({ ...current, amount: formatAmount(event.target.value) }))} required /></label>
+                <div className="inline-fields"><label>Payment date<input autoComplete="off" name="payment_date" type="date" value={paymentForm.payment_date} onChange={handlePaymentChange} required /></label><label>Method<select autoComplete="off" name="payment_method" value={paymentForm.payment_method} onChange={handlePaymentChange}><option>Bank Transfer</option><option>Cash</option><option>Mobile Money</option><option>Card</option><option>Cheque</option></select></label></div>
+                <label>Payment reference<input autoComplete="off" name="payment_reference" value={paymentForm.payment_reference} onChange={handlePaymentChange} placeholder="Bank or receipt reference" required /></label>
+                <label>Receipt number<input autoComplete="off" name="receipt_number" value={paymentForm.receipt_number} onChange={handlePaymentChange} placeholder="Optional receipt number" /></label>
+                <label>Notes<textarea autoComplete="off" name="notes" value={paymentForm.notes} onChange={handlePaymentChange} placeholder="Optional payment notes" /></label>
                 <button className="primary-button" type="submit">Record payment</button>
               </form>;
             })()}
             {invoicePageMode === "list" && <div className="panel list-panel">
               <div className="section-heading"><h2>Invoices</h2><span>{filteredInvoices.length} entries</span></div>
               <div className="unit-toolbar invoice-toolbar">
-                <input value={invoiceSearch} onChange={(event) => { setInvoiceSearch(event.target.value); setInvoicePage(1); }} placeholder="Search invoice, tenant, or room" />
-                <select value={invoiceStatusFilter} onChange={(event) => { setInvoiceStatusFilter(event.target.value); setInvoicePage(1); }}><option>All</option><option>Pending</option><option>Partially Paid</option><option>Paid</option><option>Overdue</option><option>Cancelled</option></select>
-                <select value={invoicePageSize} onChange={(event) => { setInvoicePageSize(Number(event.target.value)); setInvoicePage(1); }}><option value="10">10 entries</option><option value="25">25 entries</option><option value="50">50 entries</option></select>
+                <input name="invoiceSearch" autoComplete="off" value={invoiceSearch} onChange={(event) => { setInvoiceSearch(event.target.value); setInvoicePage(1); }} placeholder="Search invoice, tenant, or room" />
+                <select name="invoiceStatusFilter" autoComplete="off" value={invoiceStatusFilter} onChange={(event) => { setInvoiceStatusFilter(event.target.value); setInvoicePage(1); }}><option>All</option><option>Pending</option><option>Partially Paid</option><option>Paid</option><option>Overdue</option><option>Cancelled</option></select>
+                <select name="invoicePageSize" autoComplete="off" value={invoicePageSize} onChange={(event) => { setInvoicePageSize(Number(event.target.value)); setInvoicePage(1); }}><option value="10">10 entries</option><option value="25">25 entries</option><option value="50">50 entries</option></select>
               </div>
               <div className="unit-table-wrap">
                 <table className="unit-table invoice-table">
@@ -4034,7 +4402,7 @@ function App() {
                       const paid = invoicePaidAmount(invoice.id);
                       const balance = Math.max(0, invoice.amount - paid);
                       const status = balance === 0 ? "Paid" : paid > 0 ? "Partially Paid" : invoice.status;
-                      return <tr key={invoice.id}><td>{(invoicePage - 1) * invoicePageSize + index + 1}</td><td>{invoice.number}</td><td>{tenant?.full_name || tenant?.company_name || "Unknown tenant"}</td><td>{tenant?.phone || "-"}</td><td>{unit?.number || "-"}</td><td><strong>{contract ? `${contractMonths(contract.start_date, contract.end_date)} month(s)` : "-"}</strong><small>{contract ? `${dateOnly(contract.start_date)} → ${dateOnly(contract.end_date)}` : dateOnly(invoice.issue_date)}</small></td><td>{formatAmount(contract?.monthly_rent || invoice.amount)}</td><td>{formatAmount(invoice.amount)}</td><td>{formatAmount(paid)}</td><td><strong>{formatAmount(balance)}</strong></td><td><span className={`invoice-status ${status.toLowerCase().replaceAll(" ", "-")}`}>{status}</span></td><td><div className="invoice-actions">{balance > 0 ? <button type="button" onClick={() => payInvoice(invoice)}>Payment</button> : <button className="paid-action" type="button" onClick={() => void showInvoicePayments(invoice)}>Payments</button>}<button className="outline" type="button" onClick={() => viewInvoice(invoice)}>Invoice</button></div></td></tr>;
+                      return <tr key={invoice.id}><td>{(invoicePage - 1) * invoicePageSize + index + 1}</td><td>{invoice.number}</td><td>{tenant?.full_name || tenant?.company_name || "Unknown tenant"}</td><td>{tenant?.phone || "-"}</td><td>{unit?.number || "-"}</td><td><strong>{contract ? `${contractMonths(contract.start_date, contract.end_date)} month(s)` : "-"}</strong><small>{contract ? `${dateOnly(contract.start_date)} → ${dateOnly(contract.end_date)}` : dateOnly(invoice.issue_date)}</small></td><td>{formatAmount(contract?.monthly_rent || invoice.amount)}</td><td>{formatAmount(invoice.amount)}</td><td>{formatAmount(paid)}</td><td><strong>{formatAmount(balance)}</strong></td><td><span className={`invoice-status ${status.toLowerCase().replaceAll(" ", "-")}`}>{status}</span></td><td><div className="invoice-actions">{balance > 0 ? <button type="button" onClick={() => payInvoice(invoice)}>Payment</button> : <button className="paid-action" type="button" onClick={() => void showInvoicePayments(invoice)}>Payments</button>}<button className="outline" type="button" onClick={() => viewInvoice(invoice)}>Invoice</button><button className="danger" type="button" onClick={() => void deleteInvoice(invoice)}>Delete</button></div></td></tr>;
                     })}
                   </tbody>
                 </table>
@@ -4051,14 +4419,14 @@ function App() {
               <div className="section-heading"><h2>Record payment</h2><button className="secondary-button" type="button" onClick={() => { setPaymentTenantID(""); setPaymentForm(defaultPaymentForm); goTo("/payments"); }}>Back to list</button></div>
               <label>
                 Customer
-                <select value={paymentTenantID} onChange={(event) => { setPaymentTenantID(event.target.value); setPaymentForm((current) => ({ ...current, invoice_id: "", amount: "" })); }} required>
+                <select name="paymentTenantID" autoComplete="off" value={paymentTenantID} onChange={(event) => { setPaymentTenantID(event.target.value); setPaymentForm((current) => ({ ...current, invoice_id: "", amount: "" })); }} required>
                   <option value="">Select customer</option>
                   {tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.full_name || tenant.company_name}</option>)}
                 </select>
               </label>
               <label>
                 Invoice
-                <select
+                <select autoComplete="off"
                   name="invoice_id"
                   value={paymentForm.invoice_id}
                   onChange={handlePaymentChange}
@@ -4082,7 +4450,7 @@ function App() {
               </label>
               <label>
                 Amount received
-                <input
+                <input onFocus={(event) => event.target.select()} autoComplete="off"
                   name="amount"
                   inputMode="decimal"
                   value={paymentForm.amount}
@@ -4098,7 +4466,7 @@ function App() {
               <div className="inline-fields">
                 <label>
                   Payment date
-                  <input
+                  <input autoComplete="off"
                     name="payment_date"
                     type="date"
                     value={paymentForm.payment_date}
@@ -4108,7 +4476,7 @@ function App() {
                 </label>
                 <label>
                   Method
-                  <select
+                  <select autoComplete="off"
                     name="payment_method"
                     value={paymentForm.payment_method}
                     onChange={handlePaymentChange}
@@ -4123,7 +4491,7 @@ function App() {
               </div>
               <label>
                 Payment reference
-                <input
+                <input autoComplete="off"
                   name="payment_reference"
                   value={paymentForm.payment_reference}
                   onChange={handlePaymentChange}
@@ -4133,7 +4501,7 @@ function App() {
               </label>
               <label>
                 Receipt number
-                <input
+                <input autoComplete="off"
                   name="receipt_number"
                   value={paymentForm.receipt_number}
                   onChange={handlePaymentChange}
@@ -4142,7 +4510,7 @@ function App() {
               </label>
               <label>
                 Notes
-                <textarea
+                <textarea autoComplete="off"
                   name="notes"
                   value={paymentForm.notes}
                   onChange={handlePaymentChange}
@@ -4156,19 +4524,49 @@ function App() {
             {paymentPageMode === "list" && <div className="panel list-panel payment-ledger-panel">
               <div className="section-heading"><h2>Payment history</h2><span>{filteredPayments.length} entries · Total {formatAmount(filteredPaymentTotal)}</span></div>
               <div className="payment-filters">
-                <input value={paymentSearch} onChange={(event) => { setPaymentSearch(event.target.value); setPaymentPage(1); }} placeholder="Search reference, customer, room" />
-                <input type="date" value={paymentDateFrom} onChange={(event) => { setPaymentDateFrom(event.target.value); setPaymentPage(1); }} aria-label="From date" />
-                <input type="date" value={paymentDateTo} onChange={(event) => { setPaymentDateTo(event.target.value); setPaymentPage(1); }} aria-label="To date" />
-                <select value={paymentTenantFilter} onChange={(event) => { setPaymentTenantFilter(event.target.value); setPaymentPage(1); }}><option value="All">All customers</option>{tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.full_name || tenant.company_name}</option>)}</select>
-                <select value={paymentUnitFilter} onChange={(event) => { setPaymentUnitFilter(event.target.value); setPaymentPage(1); }}><option value="All">All units</option>{units.map((unit) => <option key={unit.id} value={unit.id}>{unit.number}</option>)}</select>
-                <select value={paymentMethodFilter} onChange={(event) => { setPaymentMethodFilter(event.target.value); setPaymentPage(1); }}><option>All</option><option>Bank Transfer</option><option>Cash</option><option>Mobile Money</option><option>Card</option><option>Cheque</option></select>
-                <select value={paymentInvoiceFilter} onChange={(event) => { setPaymentInvoiceFilter(event.target.value); setPaymentPage(1); }}><option value="All">All invoices</option>{invoices.map((invoice) => <option key={invoice.id} value={invoice.id}>{invoice.number}</option>)}</select>
-                <select value={paymentPageSize} onChange={(event) => { setPaymentPageSize(Number(event.target.value)); setPaymentPage(1); }}><option value="10">10 entries</option><option value="25">25 entries</option><option value="50">50 entries</option></select>
+                <input name="paymentSearch" autoComplete="off" value={paymentSearch} onChange={(event) => { setPaymentSearch(event.target.value); setPaymentPage(1); }} placeholder="Search reference, customer, room" />
+                <input name="paymentDateFrom" autoComplete="off" type="date" value={paymentDateFrom} onChange={(event) => { setPaymentDateFrom(event.target.value); setPaymentPage(1); }} aria-label="From date" />
+                <input name="paymentDateTo" autoComplete="off" type="date" value={paymentDateTo} onChange={(event) => { setPaymentDateTo(event.target.value); setPaymentPage(1); }} aria-label="To date" />
+                <select name="paymentTenantFilter" autoComplete="off" value={paymentTenantFilter} onChange={(event) => { setPaymentTenantFilter(event.target.value); setPaymentPage(1); }}><option value="All">All customers</option>{tenants.map((tenant) => <option key={tenant.id} value={tenant.id}>{tenant.full_name || tenant.company_name}</option>)}</select>
+                <select name="paymentUnitFilter" autoComplete="off" value={paymentUnitFilter} onChange={(event) => { setPaymentUnitFilter(event.target.value); setPaymentPage(1); }}><option value="All">All rooms</option>{units.map((unit) => <option key={unit.id} value={unit.id}>{unit.number}</option>)}</select>
+                <select name="paymentMethodFilter" autoComplete="off" value={paymentMethodFilter} onChange={(event) => { setPaymentMethodFilter(event.target.value); setPaymentPage(1); }}><option>All</option><option>Bank Transfer</option><option>Cash</option><option>Mobile Money</option><option>Card</option><option>Cheque</option></select>
+                <select name="paymentInvoiceFilter" autoComplete="off" value={paymentInvoiceFilter} onChange={(event) => { setPaymentInvoiceFilter(event.target.value); setPaymentPage(1); }}><option value="All">All invoices</option>{invoices.map((invoice) => <option key={invoice.id} value={invoice.id}>{invoice.number}</option>)}</select>
+                <select name="paymentPageSize" autoComplete="off" value={paymentPageSize} onChange={(event) => { setPaymentPageSize(Number(event.target.value)); setPaymentPage(1); }}><option value="10">10 entries</option><option value="25">25 entries</option><option value="50">50 entries</option></select>
               </div>
-              <div className="unit-table-wrap"><table className="unit-table payment-table"><thead><tr><th>No.</th><th>Date</th><th>Customer</th><th>Unit</th><th>Invoice</th><th>Reference</th><th>Method</th><th>Receipt</th><th>Amount</th></tr></thead><tbody>
-                {visiblePayments.length === 0 ? <tr><td colSpan={9}>No payments match these filters.</td></tr> : visiblePayments.map((payment, index) => { const tenant = tenants.find((item) => String(item.id) === String(payment.tenant_id)); const unit = units.find((item) => String(item.id) === String(payment.unit_id)); const invoice = invoices.find((item) => String(item.id) === String(payment.invoice_id)); return <tr key={payment.id}><td>{(paymentPage - 1) * paymentPageSize + index + 1}</td><td>{dateOnly(payment.payment_date)}</td><td>{tenant?.full_name || tenant?.company_name || "Unknown customer"}</td><td>{unit?.number || "-"}</td><td>{invoice?.number || payment.invoice_id}</td><td>{payment.payment_reference}</td><td>{payment.payment_method}</td><td>{payment.receipt_number || "-"}</td><td><strong>{formatAmount(payment.amount)}</strong></td></tr>; })}
-              </tbody><tfoot><tr><td colSpan={8}>Filtered total</td><td>{formatAmount(filteredPaymentTotal)}</td></tr></tfoot></table></div>
+              <div className="unit-table-wrap"><table className="unit-table payment-table"><thead><tr><th>No.</th><th>Date</th><th>Customer</th><th>Room</th><th>Invoice</th><th>Reference</th><th>Method</th><th>Receipt</th><th>Amount</th><th>Action</th></tr></thead><tbody>
+                {visiblePayments.length === 0 ? <tr><td colSpan={10}>No payments match these filters.</td></tr> : visiblePayments.map((payment, index) => { const tenant = tenants.find((item) => String(item.id) === String(payment.tenant_id)); const unit = units.find((item) => String(item.id) === String(payment.unit_id)); const invoice = invoices.find((item) => String(item.id) === String(payment.invoice_id)); return <tr key={payment.id}><td>{(paymentPage - 1) * paymentPageSize + index + 1}</td><td>{dateOnly(payment.payment_date)}</td><td>{tenant?.full_name || tenant?.company_name || "Unknown customer"}</td><td>{unit?.number || "-"}</td><td>{invoice?.number || payment.invoice_id}</td><td>{payment.payment_reference}</td><td>{payment.payment_method}</td><td>{payment.receipt_number || "-"}</td><td><strong>{formatAmount(payment.amount)}</strong></td><td><button type="button" className="table-link" onClick={() => printReceipt(payment)}>Receipt</button> <button type="button" className="table-link" onClick={() => void deletePayment(payment)}>Delete</button></td></tr>; })}
+              </tbody><tfoot><tr><td colSpan={9}>Filtered total</td><td>{formatAmount(filteredPaymentTotal)}</td></tr></tfoot></table></div>
               <div className="pagination"><span>Showing {visiblePayments.length ? (paymentPage - 1) * paymentPageSize + 1 : 0} to {Math.min(paymentPage * paymentPageSize, filteredPayments.length)} of {filteredPayments.length}</span><div><button type="button" disabled={paymentPage === 1} onClick={() => setPaymentPage((page) => page - 1)}>Previous</button><strong>{paymentPage}</strong><button type="button" disabled={paymentPage >= paymentPageCount} onClick={() => setPaymentPage((page) => page + 1)}>Next</button></div></div>
+            </div>}
+          </div>
+        )}
+
+        {view === "expenses" && (
+          <div className={`payments-workspace ${expenseEntryMode}`}>
+            {expenseEntryMode === "list" && <button className="secondary-button payments-add-button" type="button" onClick={() => goTo("/expenses/new")}>+ Record expense</button>}
+            {expenseEntryMode === "create" && <form className="panel form-panel payment-entry-panel" onSubmit={handleExpenseSubmit}>
+              <div className="section-heading"><h2>Record expense</h2><button className="secondary-button" type="button" onClick={() => { setExpenseForm(defaultExpenseForm); goTo("/expenses"); }}>Back to list</button></div>
+              {selectedBuildingID === "hq" && <label>Building<select name="building_id" autoComplete="off" value={expenseForm.building_id} onChange={(event) => setExpenseForm((current) => ({ ...current, building_id: event.target.value }))} required><option value="">Select building</option>{buildings.map((building) => <option key={building.id} value={building.id}>{building.name}</option>)}</select></label>}
+              <label>Category<select name="category_id" autoComplete="off" value={expenseForm.category_id} onChange={(event) => setExpenseForm((current) => ({ ...current, category_id: event.target.value }))} required><option value="">Select category</option>{expenseCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+              <div className="inline-fields">
+                <label>Amount<input onFocus={(event) => event.target.select()} name="amount" autoComplete="off" inputMode="decimal" value={expenseForm.amount} onChange={(event) => setExpenseForm((current) => ({ ...current, amount: formatAmount(event.target.value) }))} required /></label>
+                <label>Date<input name="expense_date" autoComplete="off" type="date" value={expenseForm.expense_date} onChange={(event) => setExpenseForm((current) => ({ ...current, expense_date: event.target.value }))} required /></label>
+              </div>
+              <label>Reference<input name="reference" autoComplete="off" value={expenseForm.reference} onChange={(event) => setExpenseForm((current) => ({ ...current, reference: event.target.value }))} placeholder="Optional reference" /></label>
+              <label>Notes<textarea name="notes" autoComplete="off" value={expenseForm.notes} onChange={(event) => setExpenseForm((current) => ({ ...current, notes: event.target.value }))} placeholder="Optional expense notes" /></label>
+              <button className="primary-button" type="submit">Record expense</button>
+            </form>}
+            {expenseEntryMode === "list" && <div className="panel list-panel payment-ledger-panel">
+              <div className="section-heading"><h2>Expense history</h2><span>{filteredExpenseEntries.length} entries · Total {formatAmount(filteredExpenseEntriesTotal)}</span></div>
+              <div className="payment-filters">
+                <input name="expenseEntrySearch" autoComplete="off" value={expenseEntrySearch} onChange={(event) => { setExpenseEntrySearch(event.target.value); setExpenseEntryPage(1); }} placeholder="Search category, reference, notes" />
+                <select name="expenseEntryCategoryFilter" autoComplete="off" value={expenseEntryCategoryFilter} onChange={(event) => { setExpenseEntryCategoryFilter(event.target.value); setExpenseEntryPage(1); }}><option value="All">All categories</option>{expenseCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select>
+                <select name="expenseEntryPageSize" autoComplete="off" value={expenseEntryPageSize} onChange={(event) => { setExpenseEntryPageSize(Number(event.target.value)); setExpenseEntryPage(1); }}><option value="10">10 entries</option><option value="25">25 entries</option><option value="50">50 entries</option></select>
+              </div>
+              <div className="unit-table-wrap"><table className="unit-table payment-table"><thead><tr><th>No.</th><th>Date</th><th>Building</th><th>Category</th><th>Reference</th><th>Notes</th><th>Amount</th></tr></thead><tbody>
+                {visibleExpenseEntries.length === 0 ? <tr><td colSpan={7}>No expenses match these filters.</td></tr> : visibleExpenseEntries.map((expense, index) => { const category = expenseCategories.find((item) => String(item.id) === String(expense.category_id)); const building = buildings.find((item) => String(item.id) === String(expense.building_id)); return <tr key={expense.id}><td>{(expenseEntryPage - 1) * expenseEntryPageSize + index + 1}</td><td>{dateOnly(expense.expense_date)}</td><td>{building?.name || "-"}</td><td>{category?.name || "-"}</td><td>{expense.reference || "-"}</td><td>{expense.notes || "-"}</td><td><strong>{formatAmount(expense.amount)}</strong></td></tr>; })}
+              </tbody><tfoot><tr><td colSpan={6}>Filtered total</td><td>{formatAmount(filteredExpenseEntriesTotal)}</td></tr></tfoot></table></div>
+              <div className="pagination"><span>Showing {visibleExpenseEntries.length ? (expenseEntryPage - 1) * expenseEntryPageSize + 1 : 0} to {Math.min(expenseEntryPage * expenseEntryPageSize, filteredExpenseEntries.length)} of {filteredExpenseEntries.length}</span><div><button type="button" disabled={expenseEntryPage === 1} onClick={() => setExpenseEntryPage((page) => page - 1)}>Previous</button><strong>{expenseEntryPage}</strong><button type="button" disabled={expenseEntryPage >= expenseEntryPageCount} onClick={() => setExpenseEntryPage((page) => page + 1)}>Next</button></div></div>
             </div>}
           </div>
         )}
@@ -4179,7 +4577,7 @@ function App() {
               <h2>Profile</h2>
               <label>
                 Full name
-                <input
+                <input autoComplete="name"
                   name="full_name"
                   value={profileForm.full_name}
                   onChange={handleProfileChange}
@@ -4188,7 +4586,7 @@ function App() {
               </label>
               <label>
                 Email
-                <input
+                <input autoComplete="email"
                   name="email"
                   type="email"
                   value={profileForm.email}

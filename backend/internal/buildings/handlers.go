@@ -1,6 +1,8 @@
 package buildings
 
 import (
+	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"html/template"
 	"io"
@@ -11,6 +13,13 @@ import (
 	"time"
 )
 
+//go:embed assets/masco_doc_header.png
+var contractHeaderPNG []byte
+
+// contractHeaderDataURI is the letterhead embedded as a data URI so it renders
+// inside the preview window, which is opened from an in-memory blob URL.
+var contractHeaderDataURI = template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(contractHeaderPNG))
+
 // Handler exposes the core building, floor, and unit APIs.
 type Handler struct {
 	service ServiceAPI
@@ -19,6 +28,10 @@ type Handler struct {
 type ServiceAPI interface {
 	CreateBuilding(Building) (*Building, error)
 	ListBuildings() []*Building
+	UpdateBuilding(Building) (*Building, error)
+	DeleteBuilding(uint64) error
+	DeleteInvoice(uint64) error
+	DeletePayment(uint64) error
 	CreateFloor(Floor) (*Floor, error)
 	ListFloorsByBuilding(uint64) []*Floor
 	CreateUnit(Unit) (*Unit, error)
@@ -57,6 +70,8 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/dashboard", h.dashboard)
 	mux.HandleFunc("GET /api/v1/buildings", h.listBuildings)
 	mux.HandleFunc("POST /api/v1/buildings", h.createBuilding)
+	mux.HandleFunc("PUT /api/v1/buildings/{id}", h.updateBuilding)
+	mux.HandleFunc("DELETE /api/v1/buildings/{id}", h.deleteBuilding)
 	mux.HandleFunc("GET /api/v1/buildings/{id}/floors", h.listFloors)
 	mux.HandleFunc("GET /api/v1/floors", h.listFloors)
 	mux.HandleFunc("POST /api/v1/buildings/{id}/floors", h.createFloor)
@@ -80,8 +95,10 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/contracts/{id}/documents/latest", h.latestDocument)
 	mux.HandleFunc("GET /api/v1/invoices", h.listInvoices)
 	mux.HandleFunc("POST /api/v1/invoices", h.createInvoice)
+	mux.HandleFunc("DELETE /api/v1/invoices/{id}", h.deleteInvoice)
 	mux.HandleFunc("GET /api/v1/payments", h.listPayments)
 	mux.HandleFunc("POST /api/v1/payments", h.createPayment)
+	mux.HandleFunc("DELETE /api/v1/payments/{id}", h.deletePayment)
 	mux.HandleFunc("GET /api/v1/expense-categories", h.listExpenseCategories)
 	mux.HandleFunc("POST /api/v1/expense-categories", h.createExpenseCategory)
 	mux.HandleFunc("GET /api/v1/expenses", h.listExpenses)
@@ -91,6 +108,66 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 func (h *Handler) dashboard(writer http.ResponseWriter, request *http.Request) {
 	writer.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(writer).Encode(map[string]interface{}{"data": h.service.DashboardSummary(queryID(request))})
+}
+
+func (h *Handler) updateBuilding(writer http.ResponseWriter, request *http.Request) {
+	id, ok := pathID(request)
+	if !ok {
+		writeJSONError(writer, http.StatusBadRequest, "invalid building id")
+		return
+	}
+	var building Building
+	if err := json.NewDecoder(request.Body).Decode(&building); err != nil {
+		writeJSONError(writer, http.StatusBadRequest, "invalid building payload")
+		return
+	}
+	building.ID = id
+	updated, err := h.service.UpdateBuilding(building)
+	if err != nil {
+		writeJSONError(writer, http.StatusBadRequest, err.Error())
+		return
+	}
+	writer.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(writer).Encode(updated)
+}
+
+func (h *Handler) deleteBuilding(writer http.ResponseWriter, request *http.Request) {
+	id, ok := pathID(request)
+	if !ok {
+		writeJSONError(writer, http.StatusBadRequest, "invalid building id")
+		return
+	}
+	if err := h.service.DeleteBuilding(id); err != nil {
+		writeJSONError(writer, http.StatusBadRequest, err.Error())
+		return
+	}
+	writer.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) deleteInvoice(writer http.ResponseWriter, request *http.Request) {
+	id, ok := pathID(request)
+	if !ok {
+		writeJSONError(writer, http.StatusBadRequest, "invalid invoice id")
+		return
+	}
+	if err := h.service.DeleteInvoice(id); err != nil {
+		writeJSONError(writer, http.StatusBadRequest, err.Error())
+		return
+	}
+	writer.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) deletePayment(writer http.ResponseWriter, request *http.Request) {
+	id, ok := pathID(request)
+	if !ok {
+		writeJSONError(writer, http.StatusBadRequest, "invalid payment id")
+		return
+	}
+	if err := h.service.DeletePayment(id); err != nil {
+		writeJSONError(writer, http.StatusBadRequest, err.Error())
+		return
+	}
+	writer.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Handler) listBuildings(writer http.ResponseWriter, request *http.Request) {
@@ -330,8 +407,8 @@ func (h *Handler) deleteContract(writer http.ResponseWriter, request *http.Reque
 
 var contractPreviewTemplate = template.Must(template.New("contract").Parse(`<!doctype html>
 <html lang="sw"><head><meta charset="utf-8"><title>Mkataba wa upangishaji</title>
-<style>body{font-family:Georgia,serif;line-height:1.6;max-width:800px;margin:48px auto;color:#111}h1,h2{text-align:center}table{width:100%;border-collapse:collapse;margin:24px 0}td{border:1px solid #555;padding:9px}.signatures{display:grid;grid-template-columns:1fr 1fr;gap:80px;margin-top:80px}@media print{body{margin:20px}}</style></head>
-<body><h1>{{if eq .Contract.ContractType "Commercial"}}MKATABA WA KUPANGISHA SEHEMU YA BIASHARA{{else}}MKATABA WA KUKODISHA NYUMBA MAKAZI{{end}}</h1>
+<style>body{font-family:Georgia,serif;line-height:1.6;max-width:800px;margin:48px auto;color:#111}h1,h2{text-align:center}.letterhead{display:block;width:100%;max-height:150px;object-fit:contain;margin:0 0 18px}table{width:100%;border-collapse:collapse;margin:24px 0}td{border:1px solid #555;padding:9px}.signatures{display:grid;grid-template-columns:1fr 1fr;gap:80px;margin-top:80px}@media print{body{margin:20px}}</style></head>
+<body><img class="letterhead" src="{{.HeaderImage}}" alt="MASCO Real Estate"><h1>{{if eq .Contract.ContractType "Commercial"}}MKATABA WA KUPANGISHA SEHEMU YA BIASHARA{{else}}MKATABA WA KUKODISHA NYUMBA MAKAZI{{end}}</h1>
 <p>Mkataba huu ni kati ya mwenye jengo na mpangaji aliyesajiliwa hapa chini.</p><table>
 <tr><td>MPANGAJI</td><td>{{.TenantName}}</td></tr><tr><td>AINA YA UPANGAJI</td><td>{{.Contract.ContractType}}</td></tr><tr><td>UNITI / CHUMBA</td><td>{{.UnitNumber}}</td></tr><tr><td>TAREHE YA KUANZA</td><td>{{.Contract.StartDate}}</td></tr><tr><td>TAREHE YA KUISHA</td><td>{{.Contract.EndDate}}</td></tr><tr><td>KODI YA PANGO</td><td>{{printf "%.2f" .Contract.MonthlyRent}}</td></tr><tr><td>JINSI YA KULIPA</td><td>{{.Contract.PaymentMethod}} - {{.Contract.PaymentFrequency}}</td></tr><tr><td>GHARAMA ZA HUDUMA</td><td>{{.Contract.UtilityResponsibility}}</td></tr></table>
 <h2>MASHARTI YA MKATABA</h2><p style="white-space:pre-wrap">{{.Contract.Terms}}</p><p style="white-space:pre-wrap">{{.Contract.Notes}}</p><div class="signatures"><div>____________________________<br>MPANGAJI<br>Tarehe: ______________</div><div>____________________________<br>MWENYE JENGO<br>Tarehe: ______________</div></div></body></html>`))
@@ -362,9 +439,17 @@ func (h *Handler) previewContract(writer http.ResponseWriter, request *http.Requ
 		tenantName = tenant.CompanyName
 	}
 	writer.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := contractPreviewTemplate.Execute(writer, map[string]interface{}{"Contract": contract, "TenantName": tenantName, "UnitNumber": unit.Number}); err != nil {
+	if err := contractPreviewTemplate.Execute(writer, map[string]interface{}{"Contract": contract, "TenantName": tenantName, "UnitNumber": unit.Number, "HeaderImage": contractHeaderDataURI}); err != nil {
 		writeJSONError(writer, http.StatusInternalServerError, "render contract preview")
 	}
+}
+
+// DATE columns may be returned as RFC3339 timestamps; keep only YYYY-MM-DD.
+func dateOnly(value string) string {
+	if len(value) > 10 {
+		return value[:10]
+	}
+	return value
 }
 
 func (h *Handler) generateInvoice(writer http.ResponseWriter, request *http.Request) {
@@ -384,15 +469,24 @@ func (h *Handler) generateInvoice(writer http.ResponseWriter, request *http.Requ
 		return
 	}
 	now := time.Now()
+	var body struct {
+		IssueDate string `json:"issue_date"`
+	}
+	_ = json.NewDecoder(request.Body).Decode(&body)
+	if issued, err := time.Parse("2006-01-02", body.IssueDate); err == nil {
+		now = issued
+	}
+	months := 1
 	invoiceAmount := contract.MonthlyRent
-	startDate, startErr := time.Parse("2006-01-02", contract.StartDate)
-	endDate, endErr := time.Parse("2006-01-02", contract.EndDate)
+	startDate, startErr := time.Parse("2006-01-02", dateOnly(contract.StartDate))
+	endDate, endErr := time.Parse("2006-01-02", dateOnly(contract.EndDate))
 	if startErr == nil && endErr == nil && endDate.After(startDate) {
-		months := (endDate.Year()-startDate.Year())*12 + int(endDate.Month()-startDate.Month())
+		calculated := (endDate.Year()-startDate.Year())*12 + int(endDate.Month()-startDate.Month())
 		if endDate.Day() > startDate.Day() {
-			months++
+			calculated++
 		}
-		if months > 1 {
+		if calculated > 1 {
+			months = calculated
 			invoiceAmount = contract.MonthlyRent * float64(months)
 		}
 	}
@@ -405,7 +499,7 @@ func (h *Handler) generateInvoice(writer http.ResponseWriter, request *http.Requ
 		IssueDate:   now.Format("2006-01-02"),
 		DueDate:     now.AddDate(0, 0, 7).Format("2006-01-02"),
 		Amount:      invoiceAmount,
-		Description: "Rent invoice for unit " + unit.Number,
+		Description: "Rent invoice for unit " + unit.Number + " (" + strconv.Itoa(months) + " month(s))",
 		Status:      "Pending",
 	})
 	if err != nil {
