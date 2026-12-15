@@ -58,6 +58,13 @@ func NewService(db *sql.DB, client *Client, reminderHour int) (*Service, error) 
 	)`); err != nil {
 		return nil, fmt.Errorf("ensure sms_log table: %w", err)
 	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS sms_templates (
+		kind VARCHAR(30) PRIMARY KEY,
+		body TEXT NOT NULL,
+		updated_at DATETIME NOT NULL
+	)`); err != nil {
+		return nil, fmt.Errorf("ensure sms_templates table: %w", err)
+	}
 	if reminderHour < 0 || reminderHour > 23 {
 		reminderHour = 8
 	}
@@ -141,7 +148,7 @@ func (s *Service) PaymentReceived(paymentID uint64) {
 	if err != nil {
 		return
 	}
-	message := fmt.Sprintf("Masco Real Estate: Dear %s, we received %s for room %s (invoice %s). Balance: %s. Thank you.", name, money(amount), unit, invoiceNumber, money(invoiceAmount-paid))
+	message := s.render("receipt", map[string]string{"name": name, "amount": money(amount), "room": unit, "invoice": invoiceNumber, "balance": money(invoiceAmount - paid)})
 	if err := s.deliver(tenantID, phone, "receipt", fmt.Sprintf("receipt-%d", paymentID), message); err != nil {
 		log.Printf("sms receipt: %v", err)
 	}
@@ -212,15 +219,14 @@ func (s *Service) invoiceReminders(today string) {
 			continue
 		}
 		due := dateOnly(it.due)
-		var message string
+		kind := "invoice_overdue"
 		switch {
 		case offset < 0:
-			message = fmt.Sprintf("Masco Real Estate: Dear %s, rent invoice %s for room %s of %s is due on %s. Kindly pay on time.", name, it.number, it.unit, money(balance), due)
+			kind = "invoice_before"
 		case offset == 0:
-			message = fmt.Sprintf("Masco Real Estate: Dear %s, rent invoice %s for room %s of %s is due today. Kindly pay today.", name, it.number, it.unit, money(balance))
-		default:
-			message = fmt.Sprintf("Masco Real Estate: Dear %s, rent invoice %s for room %s is overdue since %s. Outstanding: %s. Please pay as soon as possible.", name, it.number, it.unit, due, money(balance))
+			kind = "invoice_due"
 		}
+		message := s.render(kind, map[string]string{"name": name, "invoice": it.number, "room": it.unit, "balance": money(balance), "due_date": due})
 		if err := s.deliver(it.tenantID, phone, "invoice", fmt.Sprintf("inv-%d-%d", it.id, offset), message); err != nil {
 			log.Printf("sms invoice %d: %v", it.id, err)
 		}
@@ -262,7 +268,7 @@ func (s *Service) contractReminders(today string) {
 		if err != nil {
 			continue
 		}
-		message := fmt.Sprintf("Masco Real Estate: Dear %s, your lease for room %s ends on %s (%d days left). Please contact us to renew.", name, it.unit, dateOnly(it.end), it.daysLeft)
+		message := s.render("contract_expiry", map[string]string{"name": name, "room": it.unit, "end_date": dateOnly(it.end), "days": fmt.Sprint(it.daysLeft)})
 		if err := s.deliver(it.tenantID, phone, "contract", fmt.Sprintf("con-%d-%d", it.id, threshold), message); err != nil {
 			log.Printf("sms contract %d: %v", it.id, err)
 		}
@@ -347,4 +353,70 @@ func (s *Service) ListLogs(limit int) ([]Log, error) {
 		logs = append(logs, entry)
 	}
 	return logs, rows.Err()
+}
+
+// Template describes one automatic message the admin can reword in any language.
+type Template struct {
+	Kind         string   `json:"kind"`
+	Label        string   `json:"label"`
+	Body         string   `json:"body"`
+	Placeholders []string `json:"placeholders"`
+}
+
+type templateDefault struct {
+	label        string
+	body         string
+	placeholders []string
+}
+
+var templateOrder = []string{"receipt", "invoice_before", "invoice_due", "invoice_overdue", "contract_expiry"}
+
+var templateDefaults = map[string]templateDefault{
+	"receipt":         {"Payment receipt", "Masco Real Estate: Dear {name}, we received {amount} for room {room} (invoice {invoice}). Balance: {balance}. Thank you.", []string{"name", "amount", "room", "invoice", "balance"}},
+	"invoice_before":  {"Rent reminder (before due date)", "Masco Real Estate: Dear {name}, rent invoice {invoice} for room {room} of {balance} is due on {due_date}. Kindly pay on time.", []string{"name", "invoice", "room", "balance", "due_date"}},
+	"invoice_due":     {"Rent reminder (due today)", "Masco Real Estate: Dear {name}, rent invoice {invoice} for room {room} of {balance} is due today. Kindly pay today.", []string{"name", "invoice", "room", "balance"}},
+	"invoice_overdue": {"Overdue invoice", "Masco Real Estate: Dear {name}, rent invoice {invoice} for room {room} is overdue since {due_date}. Outstanding: {balance}. Please pay as soon as possible.", []string{"name", "invoice", "room", "balance", "due_date"}},
+	"contract_expiry": {"Lease expiry notice", "Masco Real Estate: Dear {name}, your lease for room {room} ends on {end_date} ({days} days left). Please contact us to renew.", []string{"name", "room", "end_date", "days"}},
+}
+
+func (s *Service) templateBody(kind string) string {
+	var body string
+	if err := s.db.QueryRow(`SELECT body FROM sms_templates WHERE kind = ?`, kind).Scan(&body); err == nil && strings.TrimSpace(body) != "" {
+		return body
+	}
+	return templateDefaults[kind].body
+}
+
+func (s *Service) render(kind string, values map[string]string) string {
+	body := s.templateBody(kind)
+	for key, value := range values {
+		body = strings.ReplaceAll(body, "{"+key+"}", value)
+	}
+	return body
+}
+
+func (s *Service) ListTemplates() []Template {
+	templates := make([]Template, 0, len(templateOrder))
+	for _, kind := range templateOrder {
+		def := templateDefaults[kind]
+		templates = append(templates, Template{Kind: kind, Label: def.label, Body: s.templateBody(kind), Placeholders: def.placeholders})
+	}
+	return templates
+}
+
+// SaveTemplate stores new wording; an empty body restores the default.
+func (s *Service) SaveTemplate(kind, body string) error {
+	if _, ok := templateDefaults[kind]; !ok {
+		return errors.New("unknown message type")
+	}
+	body = strings.TrimSpace(body)
+	if len(body) > 600 {
+		return errors.New("message is too long (max 600 characters)")
+	}
+	if body == "" {
+		_, err := s.db.Exec(`DELETE FROM sms_templates WHERE kind = ?`, kind)
+		return err
+	}
+	_, err := s.db.Exec(`INSERT INTO sms_templates (kind, body, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE body = VALUES(body), updated_at = VALUES(updated_at)`, kind, body, time.Now())
+	return err
 }

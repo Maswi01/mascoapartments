@@ -66,6 +66,8 @@ func main() {
 	mux.Handle("DELETE /api/v1/auth/roles/{role}/permissions/{permission}", adminOnly(revokeRolePermissionHandler(authService)))
 	mux.Handle("PATCH /api/v1/auth/users/{id}/status", adminOnly(updateUserStatusHandler(authService)))
 	mux.Handle("GET /api/v1/sms/logs", adminOnly(smsLogsHandler(smsService)))
+	mux.Handle("GET /api/v1/sms/templates", adminOnly(smsTemplatesHandler(smsService)))
+	mux.Handle("PUT /api/v1/sms/templates/{kind}", adminOnly(smsSaveTemplateHandler(smsService)))
 	mux.Handle("POST /api/v1/sms/notices", adminOnly(smsNoticeHandler(smsService)))
 	mux.Handle("POST /api/v1/auth/users/{id}/password", adminOnly(resetPasswordHandler(authService)))
 	mux.Handle("POST /api/v1/auth/users/{id}/roles", adminOnly(assignRoleHandler(authService)))
@@ -163,6 +165,30 @@ func smsLogsHandler(smsService *sms.Service) http.HandlerFunc {
 		}
 		writer.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(writer).Encode(map[string]interface{}{"data": logs, "enabled": smsService.Enabled()})
+	}
+}
+
+func smsTemplatesHandler(smsService *sms.Service) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(writer).Encode(map[string]interface{}{"data": smsService.ListTemplates()})
+	}
+}
+
+func smsSaveTemplateHandler(smsService *sms.Service) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		var input struct {
+			Body string `json:"body"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&input); err != nil {
+			writeAuthError(writer, http.StatusBadRequest, "invalid template payload")
+			return
+		}
+		if err := smsService.SaveTemplate(request.PathValue("kind"), input.Body); err != nil {
+			writeAuthError(writer, http.StatusBadRequest, err.Error())
+			return
+		}
+		writer.WriteHeader(http.StatusNoContent)
 	}
 }
 

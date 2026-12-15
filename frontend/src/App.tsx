@@ -260,6 +260,13 @@ type SmsLog = {
   created_at: string;
 };
 
+type SmsTemplate = {
+  kind: string;
+  label: string;
+  body: string;
+  placeholders: string[];
+};
+
 type View =
   | "home"
   | "buildings"
@@ -328,6 +335,7 @@ function App() {
   const [smsLogs, setSmsLogs] = useState<SmsLog[]>([]);
   const [smsEnabled, setSmsEnabled] = useState(true);
   const [noticeForm, setNoticeForm] = useState({ building_id: "", tenant_ids: [] as string[], message: "" });
+  const [smsTemplates, setSmsTemplates] = useState<SmsTemplate[]>([]);
   const [noticeSending, setNoticeSending] = useState(false);
   const [registrationTab, setRegistrationTab] = useState<"users" | "roles" | "expenses">("users");
   const [registrationNavOpen, setRegistrationNavOpen] = useState(false);
@@ -737,9 +745,33 @@ function App() {
     setSmsEnabled(payload.enabled !== false);
   };
 
+  const loadSmsTemplates = async () => {
+    const response = await apiFetch("/sms/templates");
+    if (!response.ok) return;
+    const payload = await response.json();
+    setSmsTemplates(payload.data ?? []);
+  };
+
   useEffect(() => {
-    if (view === "sms") void loadSmsLogs();
+    if (view === "sms") {
+      void loadSmsLogs();
+      void loadSmsTemplates();
+    }
   }, [view]);
+
+  const saveSmsTemplate = async (template: SmsTemplate, body: string) => {
+    const response = await apiFetch(`/sms/templates/${template.kind}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ body }),
+    });
+    if (!response.ok) {
+      await showRequestError(response, "Could not save the message.");
+      return;
+    }
+    void showSuccess(body.trim() ? "Message saved" : "Default restored");
+    void loadSmsTemplates();
+  };
 
   const sendNotice = async (event: FormEvent) => {
     event.preventDefault();
@@ -4847,6 +4879,30 @@ function App() {
                 Payment receipts, rent reminders and lease-expiry notices are sent automatically.
               </p>
             </form>
+            <div className="panel">
+              <h2>Automatic messages</h2>
+              <p className="statement-meta">
+                Write these in any language. Put the placeholders in curly braces and they are filled in automatically. Clear a message and save to restore the default.
+              </p>
+              {smsTemplates.map((template) => (
+                <form
+                  key={`${template.kind}-${template.body}`}
+                  className="form-panel"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    const body = new FormData(event.currentTarget).get("body");
+                    void saveSmsTemplate(template, String(body ?? ""));
+                  }}
+                >
+                  <label>
+                    {template.label}
+                    <textarea name="body" rows={3} maxLength={600} defaultValue={template.body} />
+                    <small>Placeholders: {template.placeholders.map((name) => `{${name}}`).join(" ")}</small>
+                  </label>
+                  <button className="secondary-button" type="submit">Save</button>
+                </form>
+              ))}
+            </div>
             <div className="panel">
               <div className="section-heading">
                 <h2>Message log</h2>
