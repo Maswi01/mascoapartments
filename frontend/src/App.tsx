@@ -217,6 +217,7 @@ type PaymentRecord = {
 
 type Session = {
   token: string;
+  idle_minutes?: number;
   user: {
     username: string;
     full_name: string;
@@ -454,9 +455,84 @@ function App() {
   };
 
   const logout = () => {
+    const token = session?.token;
+    if (token) {
+      void fetch(`${apiURL}/auth/logout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined);
+    }
     localStorage.removeItem("masco-session");
     setSession(null);
   };
+
+  const logoutRef = useRef(logout);
+  logoutRef.current = logout;
+
+  useEffect(() => {
+    if (!session) return;
+    const token = session.token;
+    const idleMs = (session.idle_minutes ?? 15) * 60_000;
+    const warnMs = Math.min(60_000, idleMs / 2);
+    let lastActivity = Date.now();
+    let lastPing = Date.now();
+    let warning = false;
+
+    const keepAlive = () => {
+      lastPing = Date.now();
+      void fetch(`${apiURL}/auth/me`, {
+        headers: { Authorization: `Bearer ${token}` },
+      }).then((response) => {
+        if (response.status === 401) logoutRef.current();
+      }).catch(() => undefined);
+    };
+
+    const onActivity = () => {
+      lastActivity = Date.now();
+      if (warning) {
+        warning = false;
+        Swal.close();
+      }
+      if (lastActivity - lastPing > 60_000) keepAlive();
+    };
+
+    const events = ["mousemove", "mousedown", "keydown", "scroll", "touchstart"];
+    events.forEach((name) => window.addEventListener(name, onActivity, { passive: true }));
+
+    const timer = window.setInterval(() => {
+      const idle = Date.now() - lastActivity;
+      if (idle >= idleMs) {
+        window.clearInterval(timer);
+        warning = false;
+        logoutRef.current();
+        void Swal.fire({
+          icon: "info",
+          title: "Signed out",
+          text: "You were signed out due to inactivity.",
+          confirmButtonColor: "#0b2a66",
+        });
+      } else if (idle >= idleMs - warnMs && !warning) {
+        warning = true;
+        void Swal.fire({
+          icon: "warning",
+          title: "Still there?",
+          text: "You will be signed out soon due to inactivity.",
+          timer: idleMs - idle,
+          timerProgressBar: true,
+          confirmButtonText: "Stay signed in",
+          confirmButtonColor: "#0b2a66",
+          allowOutsideClick: false,
+        }).then((result) => {
+          if (result.isConfirmed) onActivity();
+        });
+      }
+    }, 5_000);
+
+    return () => {
+      window.clearInterval(timer);
+      events.forEach((name) => window.removeEventListener(name, onActivity));
+    };
+  }, [session?.token]);
 
   const sessionExpiredRef = useRef(false);
 

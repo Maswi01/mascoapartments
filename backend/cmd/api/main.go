@@ -9,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Maswi01/mascoapartments/backend/internal/auth"
 	"github.com/Maswi01/mascoapartments/backend/internal/buildings"
@@ -24,7 +25,7 @@ func main() {
 	}
 	defer database.Close()
 
-	authService, err := auth.NewService(database, os.Getenv("JWT_SECRET"))
+	authService, err := auth.NewService(database, os.Getenv("JWT_SECRET"), sessionIdleTimeout())
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -35,6 +36,7 @@ func main() {
 	mux.HandleFunc("GET /api/v1/health", healthHandler)
 	mux.HandleFunc("POST /api/v1/auth/login", loginHandler(authService))
 	mux.HandleFunc("GET /api/v1/auth/me", meHandler())
+	mux.HandleFunc("POST /api/v1/auth/logout", logoutHandler(authService))
 	mux.HandleFunc("PUT /api/v1/auth/me", updateProfileHandler(authService))
 	mux.HandleFunc("POST /api/v1/auth/me/password", changePasswordHandler(authService))
 	mux.Handle("GET /api/v1/auth/users", adminOnly(usersHandler(authService)))
@@ -75,7 +77,7 @@ func loginHandler(authService *auth.Service) http.HandlerFunc {
 			return
 		}
 		writer.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(writer).Encode(map[string]interface{}{"token": token, "user": user})
+		json.NewEncoder(writer).Encode(map[string]interface{}{"token": token, "user": user, "idle_minutes": int(sessionIdleTimeout().Minutes())})
 	}
 }
 
@@ -123,6 +125,29 @@ func adminOnly(next http.Handler) http.Handler {
 func currentUserFromRequest(request *http.Request) (*auth.User, bool) {
 	user, ok := request.Context().Value(currentUserContextKey).(*auth.User)
 	return user, ok
+}
+
+func sessionIdleTimeout() time.Duration {
+	minutes, err := strconv.Atoi(os.Getenv("SESSION_IDLE_MINUTES"))
+	if err != nil || minutes <= 0 {
+		minutes = 15
+	}
+	return time.Duration(minutes) * time.Minute
+}
+
+func logoutHandler(authService *auth.Service) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		user, ok := currentUserFromRequest(request)
+		if !ok {
+			writeAuthError(writer, http.StatusUnauthorized, "session expired, please sign in again")
+			return
+		}
+		if err := authService.Logout(user.SessionID); err != nil {
+			writeAuthError(writer, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writer.WriteHeader(http.StatusNoContent)
+	}
 }
 
 func meHandler() http.HandlerFunc {

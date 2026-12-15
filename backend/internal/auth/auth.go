@@ -1,7 +1,9 @@
 package auth
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -17,6 +19,8 @@ type User struct {
 	FullName string   `json:"full_name"`
 	Status   string   `json:"status"`
 	Roles    []string `json:"roles"`
+
+	SessionID string `json:"-"`
 }
 
 type UserInput struct {
@@ -28,8 +32,9 @@ type UserInput struct {
 }
 
 type Service struct {
-	db        *sql.DB
-	jwtSecret []byte
+	db          *sql.DB
+	jwtSecret   []byte
+	idleTimeout time.Duration
 }
 
 // defaultPermissions seeds the permission catalog used to gate feature access per role.
@@ -45,11 +50,24 @@ var defaultPermissions = []string{
 	"view_reports",
 }
 
-func NewService(db *sql.DB, jwtSecret string) (*Service, error) {
+func NewService(db *sql.DB, jwtSecret string, idleTimeout time.Duration) (*Service, error) {
 	if len(jwtSecret) < 32 {
 		return nil, errors.New("JWT_SECRET must contain at least 32 characters")
 	}
-	service := &Service{db: db, jwtSecret: []byte(jwtSecret)}
+	if idleTimeout <= 0 {
+		idleTimeout = 15 * time.Minute
+	}
+	service := &Service{db: db, jwtSecret: []byte(jwtSecret), idleTimeout: idleTimeout}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS user_sessions (
+		id VARCHAR(64) PRIMARY KEY,
+		user_id BIGINT UNSIGNED NOT NULL,
+		created_at DATETIME NOT NULL,
+		last_seen_at DATETIME NOT NULL,
+		revoked_at DATETIME NULL,
+		INDEX idx_user_sessions_user (user_id)
+	)`); err != nil {
+		return nil, fmt.Errorf("ensure user_sessions table: %w", err)
+	}
 	if err := service.ensurePermissionTables(); err != nil {
 		return nil, err
 	}
@@ -97,7 +115,20 @@ func (s *Service) Login(usernameOrEmail string, password string) (string, *User,
 		return "", nil, err
 	}
 	user.Roles = roles
+	// A new login ends any earlier session so each user has one active session.
+	if err := s.RevokeUserSessions(user.ID); err != nil {
+		return "", nil, err
+	}
+	sessionID, err := newSessionID()
+	if err != nil {
+		return "", nil, err
+	}
+	now := time.Now()
+	if _, err := s.db.Exec(`INSERT INTO user_sessions (id, user_id, created_at, last_seen_at) VALUES (?, ?, ?, ?)`, sessionID, user.ID, now, now); err != nil {
+		return "", nil, fmt.Errorf("create session: %w", err)
+	}
 	claims := jwt.MapClaims{
+		"sid": sessionID,
 		"sub": fmt.Sprint(user.ID),
 		"usr": user.Username,
 		"rol": user.Roles,
@@ -129,7 +160,19 @@ func (s *Service) Authenticate(tokenString string) (*User, error) {
 	if !ok {
 		return nil, errors.New("invalid access token")
 	}
-	var user User
+	sessionID, ok := claims["sid"].(string)
+	if !ok {
+		return nil, errors.New("invalid access token")
+	}
+	now := time.Now()
+	result, err := s.db.Exec(`UPDATE user_sessions SET last_seen_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL AND last_seen_at > ?`, now, sessionID, userID, now.Add(-s.idleTimeout))
+	if err != nil {
+		return nil, fmt.Errorf("check session: %w", err)
+	}
+	if affected, _ := result.RowsAffected(); affected == 0 {
+		return nil, errors.New("session expired")
+	}
+	user := User{SessionID: sessionID}
 	err = s.db.QueryRow(`SELECT id, username, email, full_name FROM users WHERE id = ? AND status = 'Active'`, userID).Scan(&user.ID, &user.Username, &user.Email, &user.FullName)
 	if err != nil {
 		return nil, errors.New("invalid access token")
@@ -198,7 +241,7 @@ func (s *Service) ResetPassword(userID uint64, newPassword string) error {
 	if affected, _ := result.RowsAffected(); affected == 0 {
 		return errors.New("user not found")
 	}
-	return nil
+	return s.RevokeUserSessions(userID)
 }
 
 func (s *Service) ListUsers() ([]User, error) {
@@ -249,8 +292,35 @@ func (s *Service) UpdateUserStatus(userID uint64, status string) error {
 	if status != "Active" && status != "Inactive" && status != "Suspended" {
 		return errors.New("invalid user status")
 	}
-	_, err := s.db.Exec(`UPDATE users SET status = ? WHERE id = ?`, status, userID)
-	return err
+	if _, err := s.db.Exec(`UPDATE users SET status = ? WHERE id = ?`, status, userID); err != nil {
+		return err
+	}
+	if status != "Active" {
+		return s.RevokeUserSessions(userID)
+	}
+	return nil
+}
+
+func newSessionID() (string, error) {
+	buffer := make([]byte, 32)
+	if _, err := rand.Read(buffer); err != nil {
+		return "", fmt.Errorf("generate session id: %w", err)
+	}
+	return hex.EncodeToString(buffer), nil
+}
+
+func (s *Service) RevokeUserSessions(userID uint64) error {
+	if _, err := s.db.Exec(`UPDATE user_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL`, time.Now(), userID); err != nil {
+		return fmt.Errorf("revoke sessions: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) Logout(sessionID string) error {
+	if _, err := s.db.Exec(`UPDATE user_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL`, time.Now(), sessionID); err != nil {
+		return fmt.Errorf("end session: %w", err)
+	}
+	return nil
 }
 
 func (s *Service) ListRoles() ([]string, error) {
