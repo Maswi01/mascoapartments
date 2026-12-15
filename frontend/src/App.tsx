@@ -4892,7 +4892,7 @@ function App() {
         )}
 
         {view === "sms" && (
-          <div className="panel-grid">
+          <div className="panel-grid sms-page">
             {smsTab === "auto" && (
               <>
             <form className="panel form-panel" onSubmit={saveSmsSettings}>

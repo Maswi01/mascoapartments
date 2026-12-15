@@ -78,3 +78,5 @@
 .password-field input { width: 100%; box-sizing: border-box; padding-right: 42px; }
 .password-toggle { position: absolute; top: 50%; right: 8px; transform: translateY(-50%); display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
 .password-toggle:hover { color: var(--pine); }
+.panel-grid.sms-page { display: flex; flex-direction: column; }
+.panel-grid.sms-page > .panel, .panel-grid.sms-page > .form-panel { width: 100%; box-sizing: border-box; }
