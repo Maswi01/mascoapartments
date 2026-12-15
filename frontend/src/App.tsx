@@ -249,6 +249,17 @@ type ExpenseRecord = {
   created_at?: string;
 };
 type ReportMode = "tenants" | "transactions" | "expenses" | "cashflow" | "rent";
+type SmsLog = {
+  id: number;
+  tenant_name: string;
+  phone: string;
+  kind: string;
+  message: string;
+  status: string;
+  error?: string;
+  created_at: string;
+};
+
 type View =
   | "home"
   | "buildings"
@@ -260,6 +271,7 @@ type View =
   | "expenses"
   | "registration"
   | "reports"
+  | "sms"
   | "settings";
 
 function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, "type">) {
@@ -313,6 +325,10 @@ function App() {
   const [newRoleName, setNewRoleName] = useState("");
   const [expenseCategories, setExpenseCategories] = useState<ExpenseCategoryRecord[]>([]);
   const [expenses, setExpenses] = useState<ExpenseRecord[]>([]);
+  const [smsLogs, setSmsLogs] = useState<SmsLog[]>([]);
+  const [smsEnabled, setSmsEnabled] = useState(true);
+  const [noticeForm, setNoticeForm] = useState({ building_id: "", tenant_ids: [] as string[], message: "" });
+  const [noticeSending, setNoticeSending] = useState(false);
   const [registrationTab, setRegistrationTab] = useState<"users" | "roles" | "expenses">("users");
   const [registrationNavOpen, setRegistrationNavOpen] = useState(false);
   const [expenseCategoryForm, setExpenseCategoryForm] = useState(defaultExpenseCategoryForm);
@@ -712,6 +728,57 @@ function App() {
       .then((payload) => setRolePermissions(payload.data ?? []))
       .catch(() => setRolePermissions([]));
   }, [view, rolePageMode, selectedRole]);
+
+  const loadSmsLogs = async () => {
+    const response = await apiFetch("/sms/logs");
+    if (!response.ok) return;
+    const payload = await response.json();
+    setSmsLogs(payload.data ?? []);
+    setSmsEnabled(payload.enabled !== false);
+  };
+
+  useEffect(() => {
+    if (view === "sms") void loadSmsLogs();
+  }, [view]);
+
+  const sendNotice = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!noticeForm.building_id || !noticeForm.message.trim()) {
+      void Swal.fire({ icon: "warning", title: "Choose a building and write a message" });
+      return;
+    }
+    const recipients = noticeForm.tenant_ids.length
+      ? `${noticeForm.tenant_ids.length} selected tenant(s)`
+      : "every tenant in this building";
+    const confirmation = await Swal.fire({
+      icon: "question",
+      title: "Send SMS?",
+      text: `This will text ${recipients}. Each message is billed.`,
+      showCancelButton: true,
+      confirmButtonText: "Send",
+      confirmButtonColor: "#0b2a66",
+    });
+    if (!confirmation.isConfirmed) return;
+    setNoticeSending(true);
+    const response = await apiFetch("/sms/notices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        building_id: Number(noticeForm.building_id),
+        tenant_ids: noticeForm.tenant_ids.map(Number),
+        message: noticeForm.message,
+      }),
+    });
+    setNoticeSending(false);
+    if (!response.ok) {
+      await showRequestError(response, "Could not send the notice.");
+      return;
+    }
+    const payload = await response.json();
+    setNoticeForm((current) => ({ ...current, tenant_ids: [], message: "" }));
+    void showSuccess(`Sending to ${payload.queued} tenant(s)`);
+    window.setTimeout(() => void loadSmsLogs(), 4000);
+  };
 
   const handleLogin = async (event: FormEvent) => {
     event.preventDefault();
@@ -1778,6 +1845,7 @@ function App() {
     expenses: "Expenses",
     registration: "Registration",
     reports: "Reports",
+    sms: "SMS",
     settings: "Settings",
   };
 
@@ -2454,6 +2522,12 @@ function App() {
                 </button>
                 {reportsNavOpen && reportLinks}
               </div>
+              <button
+                className={`nav-link ${view === "sms" ? "active" : ""}`}
+                onClick={() => showView("sms")}
+              >
+                SMS
+              </button>
             </>
           ) : (
             <>
@@ -4707,6 +4781,100 @@ function App() {
               </tbody><tfoot><tr><td colSpan={6}>Filtered total</td><td>{formatAmount(filteredExpenseEntriesTotal)}</td></tr></tfoot></table></div>
               <div className="pagination"><span>Showing {visibleExpenseEntries.length ? (expenseEntryPage - 1) * expenseEntryPageSize + 1 : 0} to {Math.min(expenseEntryPage * expenseEntryPageSize, filteredExpenseEntries.length)} of {filteredExpenseEntries.length}</span><div><button type="button" disabled={expenseEntryPage === 1} onClick={() => setExpenseEntryPage((page) => page - 1)}>Previous</button><strong>{expenseEntryPage}</strong><button type="button" disabled={expenseEntryPage >= expenseEntryPageCount} onClick={() => setExpenseEntryPage((page) => page + 1)}>Next</button></div></div>
             </div>}
+          </div>
+        )}
+
+        {view === "sms" && (
+          <div className="panel-grid">
+            <form className="panel form-panel" onSubmit={sendNotice}>
+              <h2>Send notice</h2>
+              {!smsEnabled && (
+                <p className="form-error">SMS is not configured. Set NEXTSMS_API_TOKEN and NEXTSMS_SENDER_ID on the server.</p>
+              )}
+              <label>
+                Building
+                <select
+                  name="notice_building"
+                  value={noticeForm.building_id}
+                  onChange={(event) =>
+                    setNoticeForm({ building_id: event.target.value, tenant_ids: [], message: noticeForm.message })
+                  }
+                >
+                  <option value="">Select building</option>
+                  {buildings.map((building) => (
+                    <option key={building.id} value={building.id}>{building.name}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Tenants (leave empty to text everyone in the building)
+                <select
+                  multiple
+                  size={6}
+                  name="notice_tenants"
+                  value={noticeForm.tenant_ids}
+                  onChange={(event) =>
+                    setNoticeForm((current) => ({
+                      ...current,
+                      tenant_ids: Array.from(event.target.selectedOptions, (option) => option.value),
+                    }))
+                  }
+                >
+                  {tenants
+                    .filter((tenant) => String(tenant.building_id) === noticeForm.building_id)
+                    .map((tenant) => (
+                      <option key={tenant.id} value={tenant.id}>
+                        {(tenant.full_name || tenant.company_name || "Unnamed tenant")} · {tenant.phone || "no phone"}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <label>
+                Message
+                <textarea
+                  name="notice_message"
+                  rows={5}
+                  maxLength={600}
+                  value={noticeForm.message}
+                  onChange={(event) => setNoticeForm((current) => ({ ...current, message: event.target.value }))}
+                />
+                <small>{noticeForm.message.length}/600 characters</small>
+              </label>
+              <button className="primary-button" type="submit" disabled={noticeSending || !smsEnabled}>
+                {noticeSending ? "Sending..." : "Send SMS"}
+              </button>
+              <p className="statement-meta">
+                Payment receipts, rent reminders and lease-expiry notices are sent automatically.
+              </p>
+            </form>
+            <div className="panel">
+              <div className="section-heading">
+                <h2>Message log</h2>
+                <button className="secondary-button" type="button" onClick={() => void loadSmsLogs()}>Refresh</button>
+              </div>
+              <div className="unit-table-wrap">
+                <table className="unit-table">
+                  <thead>
+                    <tr><th>Date</th><th>Tenant</th><th>Type</th><th>Message</th><th>Status</th></tr>
+                  </thead>
+                  <tbody>
+                    {smsLogs.length === 0 ? (
+                      <tr><td colSpan={5}>No messages sent yet.</td></tr>
+                    ) : (
+                      smsLogs.map((entry) => (
+                        <tr key={entry.id}>
+                          <td>{new Date(entry.created_at).toLocaleString("en-GB")}</td>
+                          <td>{entry.tenant_name || "-"}<br /><span className="code-tag">{entry.phone}</span></td>
+                          <td>{entry.kind}</td>
+                          <td>{entry.message}</td>
+                          <td title={entry.error}>{entry.status}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           </div>
         )}
 

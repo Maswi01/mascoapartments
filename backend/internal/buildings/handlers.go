@@ -23,6 +23,9 @@ var contractHeaderDataURI = template.URL("data:image/png;base64," + base64.StdEn
 // Handler exposes the core building, floor, and unit APIs.
 type Handler struct {
 	service ServiceAPI
+
+	// OnPaymentCreated, when set, is called with the new payment's ID.
+	OnPaymentCreated func(paymentID uint64)
 }
 
 type ServiceAPI interface {
@@ -653,6 +656,9 @@ func (h *Handler) createPayment(writer http.ResponseWriter, request *http.Reques
 	if err != nil {
 		writeJSONError(writer, http.StatusBadRequest, err.Error())
 		return
+	}
+	if h.OnPaymentCreated != nil {
+		go h.OnPaymentCreated(created.ID)
 	}
 	writer.Header().Set("Content-Type", "application/json")
 	writer.WriteHeader(http.StatusCreated)

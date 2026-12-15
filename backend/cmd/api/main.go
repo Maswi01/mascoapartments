@@ -13,6 +13,7 @@ import (
 
 	"github.com/Maswi01/mascoapartments/backend/internal/auth"
 	"github.com/Maswi01/mascoapartments/backend/internal/buildings"
+	"github.com/Maswi01/mascoapartments/backend/internal/sms"
 	"github.com/go-sql-driver/mysql"
 	"github.com/joho/godotenv"
 )
@@ -32,6 +33,22 @@ func main() {
 	service := buildings.NewMySQLService(database)
 	handler := buildings.NewHandler(service)
 
+	smsService, err := sms.NewService(database, sms.NewClient(os.Getenv("NEXTSMS_API_TOKEN"), os.Getenv("NEXTSMS_SENDER_ID"), os.Getenv("NEXTSMS_BASE_URL")), envInt("SMS_REMINDER_HOUR", 8))
+	if err != nil {
+		log.Fatal(err)
+	}
+	handler.OnPaymentCreated = smsService.PaymentReceived
+	if smsService.Enabled() {
+		go func() {
+			for {
+				smsService.RunReminders()
+				time.Sleep(time.Hour)
+			}
+		}()
+	} else {
+		log.Print("SMS disabled: set NEXTSMS_API_TOKEN and NEXTSMS_SENDER_ID to enable")
+	}
+
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/v1/health", healthHandler)
 	mux.HandleFunc("POST /api/v1/auth/login", loginHandler(authService))
@@ -48,6 +65,8 @@ func main() {
 	mux.Handle("POST /api/v1/auth/roles/{role}/permissions", adminOnly(grantRolePermissionHandler(authService)))
 	mux.Handle("DELETE /api/v1/auth/roles/{role}/permissions/{permission}", adminOnly(revokeRolePermissionHandler(authService)))
 	mux.Handle("PATCH /api/v1/auth/users/{id}/status", adminOnly(updateUserStatusHandler(authService)))
+	mux.Handle("GET /api/v1/sms/logs", adminOnly(smsLogsHandler(smsService)))
+	mux.Handle("POST /api/v1/sms/notices", adminOnly(smsNoticeHandler(smsService)))
 	mux.Handle("POST /api/v1/auth/users/{id}/password", adminOnly(resetPasswordHandler(authService)))
 	mux.Handle("POST /api/v1/auth/users/{id}/roles", adminOnly(assignRoleHandler(authService)))
 	handler.RegisterRoutes(mux)
@@ -125,6 +144,48 @@ func adminOnly(next http.Handler) http.Handler {
 func currentUserFromRequest(request *http.Request) (*auth.User, bool) {
 	user, ok := request.Context().Value(currentUserContextKey).(*auth.User)
 	return user, ok
+}
+
+func envInt(key string, fallback int) int {
+	value, err := strconv.Atoi(os.Getenv(key))
+	if err != nil {
+		return fallback
+	}
+	return value
+}
+
+func smsLogsHandler(smsService *sms.Service) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		logs, err := smsService.ListLogs(0)
+		if err != nil {
+			writeAuthError(writer, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(writer).Encode(map[string]interface{}{"data": logs, "enabled": smsService.Enabled()})
+	}
+}
+
+func smsNoticeHandler(smsService *sms.Service) http.HandlerFunc {
+	return func(writer http.ResponseWriter, request *http.Request) {
+		var input struct {
+			BuildingID uint64   `json:"building_id"`
+			TenantIDs  []uint64 `json:"tenant_ids"`
+			Message    string   `json:"message"`
+		}
+		if err := json.NewDecoder(request.Body).Decode(&input); err != nil {
+			writeAuthError(writer, http.StatusBadRequest, "invalid notice payload")
+			return
+		}
+		count, err := smsService.SendNotice(input.BuildingID, input.TenantIDs, input.Message)
+		if err != nil {
+			writeAuthError(writer, http.StatusBadRequest, err.Error())
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		writer.WriteHeader(http.StatusAccepted)
+		json.NewEncoder(writer).Encode(map[string]int{"queued": count})
+	}
 }
 
 func sessionIdleTimeout() time.Duration {
