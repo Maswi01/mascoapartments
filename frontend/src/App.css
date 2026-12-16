@@ -81,3 +81,43 @@
 .panel-grid.sms-page { display: flex; flex-direction: column; }
 .panel-grid.sms-page > .panel, .panel-grid.sms-page > .form-panel { width: 100%; box-sizing: border-box; }
 .is-submitting button[type="submit"] { pointer-events: none; opacity: .6; cursor: progress; }
+.mobile-bar, .menu-button, .menu-overlay { display: none; }
+.logout-button + .logout-button, .install-button { margin-top: 8px; }
+.install-button { margin-top: auto; }
+.install-button + .logout-button { margin-top: 8px; }
+@media (max-width: 900px) {
+  .page-shell { display: block; }
+  .sidebar { position: fixed; inset: 0 auto 0 0; z-index: 60; width: min(84vw, 300px); height: 100dvh; padding: calc(24px + env(safe-area-inset-top)) 16px calc(24px + env(safe-area-inset-bottom)); overflow-y: auto; transform: translateX(-102%); transition: transform .22s ease; box-shadow: none; }
+  .sidebar.open { transform: none; box-shadow: 8px 0 30px rgba(6, 26, 70, .35); }
+  .nav { flex-direction: column; overflow: visible; }
+  .nav-link { width: 100%; white-space: normal; padding: 13px 12px; }
+  .nav-sublink { padding: 11px 12px; }
+  .menu-overlay { display: block; position: fixed; inset: 0; z-index: 55; background: rgba(6, 26, 70, .5); }
+  .mobile-bar { display: flex; align-items: center; gap: 10px; position: sticky; top: 0; z-index: 40; margin: 0 calc(-1 * clamp(14px, 4vw, 22px)) 18px; padding: calc(10px + env(safe-area-inset-top)) clamp(14px, 4vw, 22px) 10px; background: var(--pine); color: #fff; font: 700 17px 'Space Grotesk', sans-serif; }
+  .mobile-bar span { color: var(--lime); }
+  .mobile-bar-logo { width: 34px; height: 34px; border-radius: 7px; object-fit: contain; background: #fff; padding: 2px; }
+  .menu-button { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: none; border-radius: 8px; background: rgba(255, 255, 255, .12); color: #fff; cursor: pointer; }
+  .content { width: 100%; padding: 0 clamp(14px, 4vw, 22px) calc(44px + env(safe-area-inset-bottom)); }
+  .topbar { align-items: stretch; flex-direction: column; gap: 14px; margin-bottom: 22px; }
+  .building-switcher { min-width: 0; width: 100%; }
+  .panel-grid, .panel-grid.sms-page { grid-template-columns: 1fr; gap: 14px; }
+  .panel { padding: 16px; }
+  .inline-fields { grid-template-columns: 1fr; }
+  .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .amount-summary { grid-template-columns: 1fr 1fr; }
+  .dashboard-columns, .catalog-grid, .reports-grid { grid-template-columns: 1fr; }
+  .section-heading { flex-wrap: wrap; gap: 10px; }
+  .unit-toolbar, .contract-toolbar, .payment-filters, .report-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .unit-toolbar > input, .report-controls .report-search { grid-column: 1 / -1; }
+  .pagination { flex-direction: column; align-items: flex-start; gap: 10px; }
+  .form-panel input, .form-panel select, .form-panel textarea, .unit-toolbar input, .unit-toolbar select, .report-controls input, .report-controls select, .login-panel input { font-size: 16px; }
+  .primary-button, .secondary-button, .form-panel select, .form-panel input:not([type="checkbox"]) { min-height: 44px; }
+  .table-action, .contract-actions-grid button, .invoice-actions button { min-height: 36px; }
+  .unit-table-wrap { -webkit-overflow-scrolling: touch; }
+  .login-shell { grid-template-columns: 1fr; }
+}
+@media (max-width: 520px) {
+  .stats-grid, .amount-summary { grid-template-columns: 1fr; }
+  .unit-toolbar, .contract-toolbar, .payment-filters, .report-controls { grid-template-columns: 1fr; }
+  .topbar h1 { font-size: 28px; }
+}

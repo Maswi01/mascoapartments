@@ -351,6 +351,8 @@ function App() {
   const [registrationTab, setRegistrationTab] = useState<"users" | "roles" | "expenses">("users");
   const [registrationNavOpen, setRegistrationNavOpen] = useState(false);
   const [smsNavOpen, setSmsNavOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<{ prompt: () => Promise<void> } | null>(null);
   const [smsTab, setSmsTab] = useState<"notice" | "auto" | "log">("notice");
   const [expenseCategoryForm, setExpenseCategoryForm] = useState(defaultExpenseCategoryForm);
   const [expenseForm, setExpenseForm] = useState(defaultExpenseForm);
@@ -733,6 +735,25 @@ function App() {
       document.removeEventListener("visibilitychange", refresh);
     };
   }, [session, selectedBuildingID]);
+
+  useEffect(() => {
+    const capture = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event as unknown as { prompt: () => Promise<void> });
+    };
+    const installed = () => setInstallPrompt(null);
+    window.addEventListener("beforeinstallprompt", capture);
+    window.addEventListener("appinstalled", installed);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", capture);
+      window.removeEventListener("appinstalled", installed);
+    };
+  }, []);
+
+  // Close the phone menu after the user picks a page.
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [view, smsTab, registrationTab, reportMode]);
 
   const firstNavigation = useRef(true);
   useEffect(() => {
@@ -2603,7 +2624,7 @@ function App() {
 
   return (
     <main className={`page-shell${submitting ? " is-submitting" : ""}`}>
-      <aside className="sidebar">
+      <aside className={`sidebar${menuOpen ? " open" : ""}`}>
         <div className="brand">
           <img className="brand-logo" src={logoImage} alt="Masco Real Estate logo" />
           <span>
@@ -2787,6 +2808,15 @@ function App() {
             Settings
           </button>
         </nav>
+        {installPrompt && (
+          <button
+            className="logout-button install-button"
+            type="button"
+            onClick={() => void installPrompt.prompt()}
+          >
+            Install app
+          </button>
+        )}
         <button
           className="logout-button"
           type="button"
@@ -2796,7 +2826,21 @@ function App() {
         </button>
       </aside>
 
+      {menuOpen && <div className="menu-overlay" onClick={() => setMenuOpen(false)} />}
+
       <section className="content">
+        <div className="mobile-bar">
+          <button
+            className="menu-button"
+            type="button"
+            aria-label="Open menu"
+            onClick={() => setMenuOpen(true)}
+          >
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+          </button>
+          <img className="mobile-bar-logo" src={logoImage} alt="" />
+          <strong>Masco<span> Real Estate</span></strong>
+        </div>
         <header className="topbar">
           <div>
             <p className="eyebrow">
