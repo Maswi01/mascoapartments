@@ -75,7 +75,7 @@ const defaultTenantForm = {
   full_name: "",
   company_name: "",
   contact_person: "",
-  phone: "",
+  phone: "255",
   email: "",
   address: "",
   id_number: "",
@@ -89,6 +89,14 @@ const defaultUnitForm = {
   description: "",
   status: "Vacant",
   base_rent: "",
+};
+
+// Phone numbers are kept as 255XXXXXXXXX: digits only, always starting with 255.
+const formatPhone = (value: string) => {
+  let digits = value.replace(/\D/g, "");
+  if (digits.startsWith("0")) digits = digits.slice(1);
+  if (!digits.startsWith("255")) digits = "255".startsWith(digits) ? "255" : "255" + digits;
+  return digits.slice(0, 12);
 };
 
 const defaultContractForm = {
@@ -923,7 +931,7 @@ function App() {
   ) => {
     setTenantForm((current) => ({
       ...current,
-      [event.target.name]: event.target.value,
+      [event.target.name]: event.target.name === "phone" ? formatPhone(event.target.value) : event.target.value,
     }));
   };
 
@@ -935,7 +943,7 @@ function App() {
       full_name: tenant.full_name ?? "",
       company_name: tenant.company_name ?? "",
       contact_person: tenant.contact_person ?? "",
-      phone: tenant.phone ?? "",
+      phone: formatPhone(tenant.phone ?? ""),
       email: tenant.email ?? "",
       address: tenant.address ?? "",
       id_number: tenant.id_number ?? "",
@@ -1162,6 +1170,15 @@ function App() {
 
   const handleTenantSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    if (tenantForm.phone !== "255" && tenantForm.phone.length !== 12) {
+      await Swal.fire({
+        icon: "warning",
+        title: "Check the phone number",
+        text: "Use 255 followed by 9 digits, for example 255712345678.",
+        confirmButtonColor: "#0b2a66",
+      });
+      return;
+    }
 
     const response = await apiFetch(
       editingTenantID ? `/tenants/${editingTenantID}` : "/tenants",
@@ -1170,6 +1187,7 @@ function App() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         ...tenantForm,
+        phone: tenantForm.phone === "255" ? "" : tenantForm.phone,
         building_id: Number(selectedBuildingID),
       }),
       },
@@ -4337,9 +4355,11 @@ function App() {
                 Phone
                 <input autoComplete="tel"
                   name="phone"
+                  inputMode="numeric"
                   value={tenantForm.phone}
                   onChange={handleTenantChange}
-                  placeholder="+255 700 000 001"
+                  maxLength={12}
+                  placeholder="255700000001"
                 />
               </label>
               <label>
