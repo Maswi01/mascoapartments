@@ -7,17 +7,18 @@ import (
 )
 
 var (
-	ErrBuildingNotFound   = errors.New("building not found")
-	ErrFloorNotFound      = errors.New("floor not found")
-	ErrUnitNotFound       = errors.New("unit not found")
-	ErrTenantNotFound     = errors.New("tenant not found")
-	ErrTenantHasContracts = errors.New("cannot delete a tenant with rented units")
-	ErrContractNotFound   = errors.New("contract not found")
-	ErrContractHasRecords = errors.New("cannot delete a contract with invoices or signed documents")
-	ErrInvoiceNotFound    = errors.New("invoice not found")
-	ErrPaymentNotFound    = errors.New("payment not found")
-	ErrBuildingHasRecords = errors.New("cannot delete a building that still has rooms, tenants, or expenses")
-	ErrInvoiceHasPayments = errors.New("delete this invoice's payments first")
+	ErrBuildingNotFound      = errors.New("building not found")
+	ErrFloorNotFound         = errors.New("floor not found")
+	ErrUnitNotFound          = errors.New("unit not found")
+	ErrTenantNotFound        = errors.New("tenant not found")
+	ErrTenantHasContracts    = errors.New("cannot delete a tenant with rented units")
+	ErrContractNotFound      = errors.New("contract not found")
+	ErrContractHasRecords    = errors.New("cannot delete a contract with invoices or signed documents")
+	ErrInvoiceNotFound       = errors.New("invoice not found")
+	ErrPaymentNotFound       = errors.New("payment not found")
+	ErrBuildingHasRecords    = errors.New("cannot delete a building that still has rooms, tenants, or expenses")
+	ErrInvoiceHasPayments    = errors.New("delete this invoice's payments first")
+	ErrUnitHasActiveContract = errors.New("this room already has an active contract")
 )
 
 // Service is a simple in-memory implementation for the initial MVP.
@@ -316,12 +317,27 @@ func (s *Service) CreateContract(c Contract) (*Contract, error) {
 	if c.ContractType == "" {
 		return nil, errors.New("contract type is required")
 	}
+	if c.Status == "" {
+		c.Status = "Active"
+	}
+	if c.Status == "Active" && s.hasActiveContract(c.UnitID, 0) {
+		return nil, ErrUnitHasActiveContract
+	}
 
 	s.contracts[c.ID] = &c
-	if unit, ok := s.units[c.UnitID]; ok {
+	if unit, ok := s.units[c.UnitID]; ok && c.Status == "Active" {
 		unit.Status = "Occupied"
 	}
 	return s.contracts[c.ID], nil
+}
+
+func (s *Service) hasActiveContract(unitID, exceptContractID uint64) bool {
+	for _, contract := range s.contracts {
+		if contract.UnitID == unitID && contract.ID != exceptContractID && contract.Status == "Active" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) ListContracts(buildingID uint64) []*Contract {
@@ -356,6 +372,9 @@ func (s *Service) UpdateContract(contract Contract) (*Contract, error) {
 	contract.TenantID = existing.TenantID
 	contract.CreatedAt = existing.CreatedAt
 	contract.UpdatedAt = time.Now()
+	if contract.Status == "Active" && s.hasActiveContract(contract.UnitID, contract.ID) {
+		return nil, ErrUnitHasActiveContract
+	}
 	s.contracts[contract.ID] = &contract
 	if unit, ok := s.units[contract.UnitID]; ok && contract.Status == "Cancelled" {
 		unit.Status = "Vacant"

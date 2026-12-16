@@ -314,18 +314,37 @@ func (s *MySQLService) DeleteTenant(id uint64) error {
 	return nil
 }
 
+// lockUnit locks the room's row so contract checks and writes for one room run
+// one at a time, even when two requests arrive together.
+func lockUnit(tx *sql.Tx, unitID uint64) error {
+	var id uint64
+	err := tx.QueryRow(`SELECT id FROM units WHERE id = ? FOR UPDATE`, unitID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrUnitNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock room: %w", err)
+	}
+	return nil
+}
+
+func ensureNoOtherActiveContract(tx *sql.Tx, unitID, exceptContractID uint64) error {
+	var active int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM contracts WHERE unit_id = ? AND status = 'Active' AND id <> ?`, unitID, exceptContractID).Scan(&active); err != nil {
+		return fmt.Errorf("check room contracts: %w", err)
+	}
+	if active > 0 {
+		return ErrUnitHasActiveContract
+	}
+	return nil
+}
+
 func (s *MySQLService) CreateContract(contract Contract) (*Contract, error) {
 	if contract.UnitID == 0 || contract.TenantID == 0 || contract.ContractType == "" {
 		return nil, errors.New("unit id, tenant id, and contract type are required")
 	}
-	if contract.Status == "" || contract.Status == "Active" {
-		var active int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM contracts WHERE unit_id = ? AND status = 'Active'`, contract.UnitID).Scan(&active); err != nil {
-			return nil, fmt.Errorf("check room contracts: %w", err)
-		}
-		if active > 0 {
-			return nil, errors.New("this room already has an active contract")
-		}
+	if contract.Status == "" {
+		contract.Status = "Active"
 	}
 	contract.CreatedAt = time.Now()
 	contract.UpdatedAt = contract.CreatedAt
@@ -336,7 +355,20 @@ func (s *MySQLService) CreateContract(contract Contract) (*Contract, error) {
 		}
 		description += contract.Notes
 	}
-	result, err := s.db.Exec(`INSERT INTO contracts (unit_id, tenant_id, contract_type, start_date, end_date, amount, payment_frequency, status, description, created_at, updated_at) VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`, contract.UnitID, contract.TenantID, contract.ContractType, contract.StartDate, contract.EndDate, contract.MonthlyRent, contract.PaymentFrequency, contract.Status, description, contract.CreatedAt, contract.UpdatedAt)
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, fmt.Errorf("begin contract: %w", err)
+	}
+	defer tx.Rollback()
+	if err := lockUnit(tx, contract.UnitID); err != nil {
+		return nil, err
+	}
+	if contract.Status == "Active" {
+		if err := ensureNoOtherActiveContract(tx, contract.UnitID, 0); err != nil {
+			return nil, err
+		}
+	}
+	result, err := tx.Exec(`INSERT INTO contracts (unit_id, tenant_id, contract_type, start_date, end_date, amount, payment_frequency, status, description, created_at, updated_at) VALUES (?, ?, ?, ?, NULLIF(?, ''), ?, ?, ?, ?, ?, ?)`, contract.UnitID, contract.TenantID, contract.ContractType, contract.StartDate, contract.EndDate, contract.MonthlyRent, contract.PaymentFrequency, contract.Status, description, contract.CreatedAt, contract.UpdatedAt)
 	if err != nil {
 		return nil, fmt.Errorf("save contract: %w", err)
 	}
@@ -344,8 +376,13 @@ func (s *MySQLService) CreateContract(contract Contract) (*Contract, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read contract id: %w", err)
 	}
-	if _, err := s.db.Exec(`UPDATE units SET status = 'Occupied' WHERE id = ?`, contract.UnitID); err != nil {
-		return nil, fmt.Errorf("mark unit occupied: %w", err)
+	if contract.Status == "Active" {
+		if _, err := tx.Exec(`UPDATE units SET status = 'Occupied' WHERE id = ?`, contract.UnitID); err != nil {
+			return nil, fmt.Errorf("mark unit occupied: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit contract: %w", err)
 	}
 	return &contract, nil
 }
@@ -396,14 +433,42 @@ func (s *MySQLService) UpdateContract(contract Contract) (*Contract, error) {
 		}
 		description += contract.Notes
 	}
-	_, err := s.db.Exec(`UPDATE contracts SET contract_type = ?, start_date = ?, end_date = NULLIF(?, ''), amount = ?, payment_frequency = ?, status = ?, description = ?, updated_at = ? WHERE id = ?`, contract.ContractType, contract.StartDate, contract.EndDate, contract.MonthlyRent, contract.PaymentFrequency, contract.Status, description, time.Now(), contract.ID)
+	var unitID uint64
+	if err := s.db.QueryRow(`SELECT unit_id FROM contracts WHERE id = ?`, contract.ID).Scan(&unitID); errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrContractNotFound
+	} else if err != nil {
+		return nil, fmt.Errorf("load contract: %w", err)
+	}
+	tx, err := s.db.Begin()
 	if err != nil {
+		return nil, fmt.Errorf("begin contract update: %w", err)
+	}
+	defer tx.Rollback()
+	if err := lockUnit(tx, unitID); err != nil {
+		return nil, err
+	}
+	if contract.Status == "Active" {
+		if err := ensureNoOtherActiveContract(tx, unitID, contract.ID); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE contracts SET contract_type = ?, start_date = ?, end_date = NULLIF(?, ''), amount = ?, payment_frequency = ?, status = ?, description = ?, updated_at = ? WHERE id = ?`, contract.ContractType, contract.StartDate, contract.EndDate, contract.MonthlyRent, contract.PaymentFrequency, contract.Status, description, time.Now(), contract.ID); err != nil {
 		return nil, fmt.Errorf("update contract: %w", err)
 	}
-	if contract.Status == "Cancelled" {
-		if _, err := s.db.Exec(`UPDATE units u JOIN contracts c ON c.unit_id = u.id SET u.status = 'Vacant' WHERE c.id = ?`, contract.ID); err != nil {
-			return nil, fmt.Errorf("mark unit vacant: %w", err)
+	switch contract.Status {
+	case "Active":
+		_, err = tx.Exec(`UPDATE units SET status = 'Occupied' WHERE id = ?`, unitID)
+	case "Cancelled", "Expired":
+		var stillActive int
+		if err = tx.QueryRow(`SELECT COUNT(*) FROM contracts WHERE unit_id = ? AND status = 'Active'`, unitID).Scan(&stillActive); err == nil && stillActive == 0 {
+			_, err = tx.Exec(`UPDATE units SET status = 'Vacant' WHERE id = ? AND status = 'Occupied'`, unitID)
 		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("update room status: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit contract update: %w", err)
 	}
 	return s.GetContract(contract.ID)
 }
@@ -431,7 +496,7 @@ func (s *MySQLService) DeleteContract(id uint64) error {
 	if err != nil || count == 0 {
 		return ErrContractNotFound
 	}
-	if _, err := s.db.Exec(`UPDATE units SET status = 'Vacant' WHERE id = ?`, contract.UnitID); err != nil {
+	if _, err := s.db.Exec(`UPDATE units SET status = 'Vacant' WHERE id = ? AND status = 'Occupied' AND NOT EXISTS (SELECT 1 FROM contracts WHERE unit_id = ? AND status = 'Active')`, contract.UnitID, contract.UnitID); err != nil {
 		return fmt.Errorf("mark unit vacant: %w", err)
 	}
 	return nil

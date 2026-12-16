@@ -1,6 +1,9 @@
 package buildings
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestServiceTracksPortfolioAndDashboardSummary(t *testing.T) {
 	service := NewService()
@@ -147,5 +150,41 @@ func TestServicePaymentUsesInvoiceContextAndRejectsOverpayment(t *testing.T) {
 	}
 	if _, err := service.CreatePayment(Payment{InvoiceID: 1, Amount: 500, PaymentMethod: "Cash", PaymentReference: "PAY-2"}); err == nil {
 		t.Fatal("expected overpayment to be rejected")
+	}
+}
+
+func TestRoomAllowsOnlyOneActiveContract(t *testing.T) {
+	service := NewService()
+	building, _ := service.CreateBuilding(Building{Name: "B", Code: "B-1", Address: "Dar", Floors: 1, Status: "Active"})
+	floor, _ := service.CreateFloor(Floor{BuildingID: building.ID, Name: "F"})
+	unit, _ := service.CreateUnit(Unit{BuildingID: building.ID, FloorID: floor.ID, Number: "A1", Type: "Residential"})
+	tenant, _ := service.CreateTenant(Tenant{BuildingID: building.ID, Type: "Individual", FullName: "Jane", Phone: "0700000001"})
+
+	newContract := func(status string) Contract {
+		return Contract{BuildingID: building.ID, UnitID: unit.ID, TenantID: tenant.ID, ContractType: "Residential", Status: status}
+	}
+	first, err := service.CreateContract(newContract("Active"))
+	if err != nil {
+		t.Fatalf("first contract: %v", err)
+	}
+	if _, err := service.CreateContract(newContract("")); !errors.Is(err, ErrUnitHasActiveContract) {
+		t.Fatalf("second active contract: got %v", err)
+	}
+	draft, err := service.CreateContract(newContract("Draft"))
+	if err != nil {
+		t.Fatalf("draft contract should be allowed: %v", err)
+	}
+	activated := *draft
+	activated.Status = "Active"
+	if _, err := service.UpdateContract(activated); !errors.Is(err, ErrUnitHasActiveContract) {
+		t.Fatalf("activating a second contract: got %v", err)
+	}
+	cancelled := *first
+	cancelled.Status = "Cancelled"
+	if _, err := service.UpdateContract(cancelled); err != nil {
+		t.Fatalf("cancel first: %v", err)
+	}
+	if _, err := service.UpdateContract(activated); err != nil {
+		t.Fatalf("activating after cancel: %v", err)
 	}
 }
