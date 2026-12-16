@@ -43,7 +43,20 @@ func NewMySQLService(db *sql.DB) *MySQLService {
 		WHERE NOT EXISTS (SELECT 1 FROM floors f WHERE f.building_id = b.id AND f.name = 'Basement')`); err != nil {
 		log.Printf("backfill basements: %v", err)
 	}
+	reconcileUnitStatus(db)
 	return &MySQLService{db: db}
+}
+
+// reconcileUnitStatus makes room status follow the contracts: a room with an
+// Active contract is Occupied, and an Occupied room with none is Vacant. It
+// repairs rooms that drifted out of sync (Reserved and Maintenance are untouched).
+func reconcileUnitStatus(db *sql.DB) {
+	if _, err := db.Exec(`UPDATE units u SET u.status = 'Occupied' WHERE u.status = 'Vacant' AND EXISTS (SELECT 1 FROM contracts c WHERE c.unit_id = u.id AND c.status = 'Active')`); err != nil {
+		log.Printf("reconcile occupied rooms: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE units u SET u.status = 'Vacant' WHERE u.status = 'Occupied' AND NOT EXISTS (SELECT 1 FROM contracts c WHERE c.unit_id = u.id AND c.status = 'Active')`); err != nil {
+		log.Printf("reconcile vacant rooms: %v", err)
+	}
 }
 
 func (s *MySQLService) CreateBuilding(building Building) (*Building, error) {
