@@ -4340,15 +4340,6 @@ function App() {
                       placeholder="Alpha Logistics"
                     />
                   </label>
-                  <label>
-                    Contact person
-                    <input autoComplete="off"
-                      name="contact_person"
-                      value={tenantForm.contact_person}
-                      onChange={handleTenantChange}
-                      placeholder="John Smith"
-                    />
-                  </label>
                 </>
               )}
               <label>
