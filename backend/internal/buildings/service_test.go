@@ -160,12 +160,16 @@ func TestRoomAllowsOnlyOneActiveContract(t *testing.T) {
 	unit, _ := service.CreateUnit(Unit{BuildingID: building.ID, FloorID: floor.ID, Number: "A1", Type: "Residential"})
 	tenant, _ := service.CreateTenant(Tenant{BuildingID: building.ID, Type: "Individual", FullName: "Jane", Phone: "0700000001"})
 
+	other, _ := service.CreateTenant(Tenant{BuildingID: building.ID, Type: "Individual", FullName: "John", Phone: "0700000002"})
 	newContract := func(status string) Contract {
-		return Contract{BuildingID: building.ID, UnitID: unit.ID, TenantID: tenant.ID, ContractType: "Residential", Status: status}
+		return Contract{BuildingID: building.ID, UnitID: unit.ID, TenantID: other.ID, ContractType: "Residential", Status: status}
 	}
-	first, err := service.CreateContract(newContract("Active"))
+	first, err := service.CreateContract(Contract{BuildingID: building.ID, UnitID: unit.ID, TenantID: tenant.ID, ContractType: "Residential", Status: "Active"})
 	if err != nil {
 		t.Fatalf("first contract: %v", err)
+	}
+	if _, err := service.CreateContract(Contract{BuildingID: building.ID, UnitID: unit.ID, TenantID: tenant.ID, ContractType: "Residential"}); !errors.Is(err, ErrDuplicateContract) {
+		t.Fatalf("same tenant, same room: got %v", err)
 	}
 	if _, err := service.CreateContract(newContract("")); !errors.Is(err, ErrUnitHasActiveContract) {
 		t.Fatalf("second active contract: got %v", err)

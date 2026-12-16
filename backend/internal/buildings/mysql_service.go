@@ -363,6 +363,15 @@ func (s *MySQLService) CreateContract(contract Contract) (*Contract, error) {
 	if err := lockUnit(tx, contract.UnitID); err != nil {
 		return nil, err
 	}
+	if contract.Status == "Active" || contract.Status == "Draft" {
+		var duplicates int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM contracts WHERE unit_id = ? AND tenant_id = ? AND status IN ('Active', 'Draft')`, contract.UnitID, contract.TenantID).Scan(&duplicates); err != nil {
+			return nil, fmt.Errorf("check duplicate contract: %w", err)
+		}
+		if duplicates > 0 {
+			return nil, ErrDuplicateContract
+		}
+	}
 	if contract.Status == "Active" {
 		if err := ensureNoOtherActiveContract(tx, contract.UnitID, 0); err != nil {
 			return nil, err

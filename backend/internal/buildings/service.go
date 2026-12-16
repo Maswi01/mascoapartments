@@ -18,6 +18,7 @@ var (
 	ErrPaymentNotFound       = errors.New("payment not found")
 	ErrBuildingHasRecords    = errors.New("cannot delete a building that still has rooms, tenants, or expenses")
 	ErrInvoiceHasPayments    = errors.New("delete this invoice's payments first")
+	ErrDuplicateContract     = errors.New("this tenant already has a contract for this room")
 	ErrUnitHasActiveContract = errors.New("this room already has an active contract")
 )
 
@@ -319,6 +320,13 @@ func (s *Service) CreateContract(c Contract) (*Contract, error) {
 	}
 	if c.Status == "" {
 		c.Status = "Active"
+	}
+	if c.Status == "Active" || c.Status == "Draft" {
+		for _, existing := range s.contracts {
+			if existing.UnitID == c.UnitID && existing.TenantID == c.TenantID && (existing.Status == "Active" || existing.Status == "Draft") {
+				return nil, ErrDuplicateContract
+			}
+		}
 	}
 	if c.Status == "Active" && s.hasActiveContract(c.UnitID, 0) {
 		return nil, ErrUnitHasActiveContract

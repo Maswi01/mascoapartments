@@ -4458,6 +4458,7 @@ function App() {
                                 onClick={() => void handleContractPreview(contract.id)}
                               >
                                 {unit?.number}
+                                {contract.status !== "Active" && <small> ({contract.status})</small>}
                               </button>
                             )) : "None"}
                           </td>
