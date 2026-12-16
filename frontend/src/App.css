@@ -80,3 +80,4 @@
 .password-toggle:hover { color: var(--pine); }
 .panel-grid.sms-page { display: flex; flex-direction: column; }
 .panel-grid.sms-page > .panel, .panel-grid.sms-page > .form-panel { width: 100%; box-sizing: border-box; }
+.is-submitting button[type="submit"] { pointer-events: none; opacity: .6; cursor: progress; }

@@ -95,7 +95,7 @@ const defaultContractForm = {
   tenant_id: "",
   unit_id: "",
   contract_type: "Residential",
-  start_date: "",
+  start_date: new Date().toISOString().slice(0, 10),
   end_date: "",
   monthly_rent: "0",
   period: "1",
@@ -124,6 +124,7 @@ const defaultProformaForm = {
   start_date: new Date().toISOString().slice(0, 10),
   period: "1",
   prepaid_amount: "0",
+  payment_method: "Bank Transfer",
   issue_date: new Date().toISOString().slice(0, 10),
 };
 
@@ -563,6 +564,26 @@ function App() {
 
   const sessionExpiredRef = useRef(false);
 
+  // One submit at a time: ignores repeat clicks/Enter while a request is in flight
+  // and lets the CSS dim every submit button until it finishes.
+  const submittingRef = useRef(false);
+  const [submitting, setSubmitting] = useState(false);
+  const guarded =
+    (handler: (event: FormEvent) => unknown) => async (event: FormEvent) => {
+      if (submittingRef.current) {
+        event.preventDefault();
+        return;
+      }
+      submittingRef.current = true;
+      setSubmitting(true);
+      try {
+        await handler(event);
+      } finally {
+        submittingRef.current = false;
+        setSubmitting(false);
+      }
+    };
+
   const apiFetch = async (path: string, options: RequestInit = {}) => {
     const response = await fetch(`${apiURL}${path}`, {
       ...options,
@@ -612,12 +633,17 @@ function App() {
     return response.json() as Promise<{ data?: unknown }>;
   };
 
-  const loadData = async () => {
+  const loadSequence = useRef(0);
+
+  const loadData = async (quiet = false) => {
     if (!session) return;
+    const sequence = ++loadSequence.current;
     try {
       const contextQuery =
         selectedBuildingID === "hq" ? "" : `?building_id=${selectedBuildingID}`;
-      const [buildingData, tenantData, contractData, invoiceData, paymentData, expenseData] =
+      const unitsEndpoint = selectedBuildingID === "hq" ? "/units" : `/buildings/${selectedBuildingID}/units`;
+      const floorsEndpoint = selectedBuildingID === "hq" ? "/floors" : `/buildings/${selectedBuildingID}/floors`;
+      const [buildingData, tenantData, contractData, invoiceData, paymentData, expenseData, unitData, floorData] =
         await Promise.all([
           readData("/buildings"),
           readData(`/tenants${contextQuery}`),
@@ -625,8 +651,11 @@ function App() {
           readData(`/invoices${contextQuery}`),
           readData(`/payments${contextQuery}`),
           readData(`/expenses${contextQuery}`),
+          readData(unitsEndpoint),
+          readData(floorsEndpoint),
         ]);
 
+      if (sequence !== loadSequence.current) return;
       const nextBuildings = (buildingData.data ?? []) as BuildingRecord[];
       setBuildings(nextBuildings);
       if (
@@ -643,7 +672,10 @@ function App() {
       setInvoices((invoiceData.data ?? []) as InvoiceRecord[]);
       setPayments((paymentData.data ?? []) as PaymentRecord[]);
       setExpenses((expenseData.data ?? []) as ExpenseRecord[]);
+      setUnits((unitData.data ?? []) as UnitRecord[]);
+      setFloors((floorData.data ?? []) as FloorRecord[]);
     } catch {
+      if (quiet) return;
       await Swal.fire({
         icon: "error",
         title: "Could not load portfolio data",
@@ -673,29 +705,34 @@ function App() {
     if (!session) {
       setUnits([]);
       setFloors([]);
+    }
+  }, [selectedBuildingID, session]);
+
+  // Reload everything whenever the user moves to another page or sub-page, so
+  // lists never show data that was changed elsewhere.
+  useEffect(() => {
+    if (!session) return;
+    const refresh = () => {
+      if (document.visibilityState === "visible") void loadData(true);
+    };
+    const timer = window.setInterval(refresh, 60_000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [session, selectedBuildingID]);
+
+  const firstNavigation = useRef(true);
+  useEffect(() => {
+    if (firstNavigation.current) {
+      firstNavigation.current = false;
       return;
     }
-    const unitsEndpoint = selectedBuildingID === "hq" ? "/units" : `/buildings/${selectedBuildingID}/units`;
-    const floorsEndpoint = selectedBuildingID === "hq" ? "/floors" : `/buildings/${selectedBuildingID}/floors`;
-    void Promise.all([
-      apiFetch(unitsEndpoint),
-      apiFetch(floorsEndpoint),
-    ])
-      .then(async ([unitsResponse, floorsResponse]) => {
-        if (!unitsResponse.ok || !floorsResponse.ok)
-          throw new Error("Could not load building data");
-        const [unitsPayload, floorsPayload] = await Promise.all([
-          unitsResponse.json(),
-          floorsResponse.json(),
-        ]);
-        setUnits(unitsPayload.data ?? []);
-        setFloors(floorsPayload.data ?? []);
-      })
-      .catch(() => {
-        setUnits([]);
-        setFloors([]);
-      });
-  }, [selectedBuildingID, session]);
+    if (session) void loadData(true);
+  }, [view, unitPageMode, tenantPageMode, contractPageMode, invoicePageMode, paymentPageMode, expenseEntryMode, registrationTab]);
 
   useEffect(() => {
     const match = window.location.pathname.match(/^\/rooms\/(\d+)\/rent$/);
@@ -1050,6 +1087,16 @@ function App() {
     }));
   };
 
+  const handleContractRoomChange = (event: ChangeEvent<HTMLSelectElement>) => {
+    const unit = units.find((item) => String(item.id) === event.target.value);
+    setContractForm((current) => ({
+      ...current,
+      unit_id: event.target.value,
+      contract_type: unit?.type ?? current.contract_type,
+      monthly_rent: unit ? formatAmount(unit.base_rent) : "0",
+    }));
+  };
+
   const rentStartDate = contractForm.start_date ? new Date(`${contractForm.start_date}T00:00:00`) : null;
   const rentPeriod = Math.max(1, Number(contractForm.period) || 1);
   const calculatedEndDate = rentStartDate ? localISODate(new Date(rentStartDate.getFullYear(), rentStartDate.getMonth() + rentPeriod, rentStartDate.getDate())) : "";
@@ -1226,7 +1273,7 @@ function App() {
     const completed = await createContractInvoice(
       contract,
       amountNumber(proformaForm.prepaid_amount),
-      "Bank Transfer",
+      proformaForm.payment_method,
       proformaForm.issue_date,
     );
     if (!completed) return;
@@ -1239,7 +1286,7 @@ function App() {
   const handleContractSubmit = async (event: FormEvent) => {
     event.preventDefault();
 
-    const rentNotes = rentUnitID && amountNumber(contractForm.prepaid_amount) > 0
+    const rentNotes = !editingContractID && amountNumber(contractForm.prepaid_amount) > 0
       ? `${contractForm.notes}${contractForm.notes ? "\n" : ""}Prepaid amount: ${formatAmount(contractForm.prepaid_amount)}`
       : contractForm.notes
     const response = await apiFetch(editingContractID ? `/contracts/${editingContractID}` : "/contracts", {
@@ -1250,7 +1297,7 @@ function App() {
         tenant_id: Number(contractForm.tenant_id),
         unit_id: Number(contractForm.unit_id),
         monthly_rent: amountNumber(contractForm.monthly_rent),
-        end_date: rentUnitID ? calculatedEndDate : contractForm.end_date,
+        end_date: editingContractID ? contractForm.end_date : calculatedEndDate,
         notes: rentNotes,
       }),
     });
@@ -1840,7 +1887,7 @@ function App() {
 
   if (!session) {
     return (
-      <main className="login-shell">
+      <main className={`login-shell${submitting ? " is-submitting" : ""}`}>
         <section className="login-story">
           <div className="login-brand">
             <img className="login-logo" src={logoImage} alt="Masco Real Estate logo" />
@@ -1854,7 +1901,7 @@ function App() {
             alt="Masco Real Estate"
           />
         </section>
-        <form className="login-panel" onSubmit={handleLogin}>
+        <form className="login-panel" onSubmit={guarded(handleLogin)}>
           <div className="login-heading">
             <p className="eyebrow">Welcome back</p>
             <h1>Sign in to your workspace</h1>
@@ -2105,7 +2152,31 @@ function App() {
     setPaymentForm(defaultPaymentForm);
   };
 
+  // Drops anything half-typed so a page never reopens with another page's leftovers.
+  const resetForms = () => {
+    setForm(defaultForm);
+    setEditingBuildingID(null);
+    setTenantForm(defaultTenantForm);
+    setEditingTenantID(null);
+    setUnitRows([{ ...defaultUnitForm }]);
+    setEditingUnitID(null);
+    setRentUnitID(null);
+    setProformaForm(defaultProformaForm);
+    setProformaTenantID(null);
+    setContractForm(defaultContractForm);
+    setEditingContractID(null);
+    setContractUpgradeForm(defaultContractUpgradeForm);
+    setPaymentForm(defaultPaymentForm);
+    setExpenseForm(defaultExpenseForm);
+    setNewUserForm({ username: "", email: "", full_name: "", password: "" });
+    setPasswordForm({ current_password: "", new_password: "", confirm_password: "" });
+    setDocumentName("");
+    setDocumentFile(null);
+    setNoticeForm({ building_id: "", tenant_ids: [], message: "" });
+  };
+
   const showView = (nextView: View) => {
+    resetForms();
     setFormError("");
     setRegistrationNavOpen(nextView === "registration");
     setSmsNavOpen(nextView === "sms");
@@ -2481,6 +2552,7 @@ function App() {
   });
 
   const switchBuilding = (buildingID: string) => {
+    resetForms();
     setSelectedBuildingID(buildingID);
     setView("home");
   };
@@ -2509,7 +2581,7 @@ function App() {
   );
 
   return (
-    <main className="page-shell">
+    <main className={`page-shell${submitting ? " is-submitting" : ""}`}>
       <aside className="sidebar">
         <div className="brand">
           <img className="brand-logo" src={logoImage} alt="Masco Real Estate logo" />
@@ -2987,7 +3059,7 @@ function App() {
                   </button>
                 )}
                 {userPageMode === "create" && (
-                  <form className="panel form-panel" onSubmit={handleCreateUser}>
+                  <form className="panel form-panel" onSubmit={guarded(handleCreateUser)}>
                     <div className="section-heading">
                       <h2>Register user</h2>
                       <button
@@ -3203,7 +3275,7 @@ function App() {
                   </button>
                 )}
                 {rolePageMode === "create" && (
-                  <form className="panel form-panel" onSubmit={handleCreateRole}>
+                  <form className="panel form-panel" onSubmit={guarded(handleCreateRole)}>
                     <div className="section-heading">
                       <h2>Add role</h2>
                       <button
@@ -3358,7 +3430,7 @@ function App() {
                   </button>
                 )}
                 {expensePageMode === "create" && (
-                  <form className="panel form-panel" onSubmit={handleExpenseCategorySubmit}>
+                  <form className="panel form-panel" onSubmit={guarded(handleExpenseCategorySubmit)}>
                     <div className="section-heading">
                       <h2>Add expense category</h2>
                       <button
@@ -3612,7 +3684,7 @@ function App() {
               </button>
             )}
             {buildingPageMode === "create" && (
-              <form className="panel form-panel" onSubmit={handleSubmit}>
+              <form className="panel form-panel" onSubmit={guarded(handleSubmit)}>
                 <div className="section-heading">
                   <h2>{editingBuildingID ? "Edit building" : "Add building"}</h2>
                   <button
@@ -3834,7 +3906,7 @@ function App() {
               </button>
             )}
             {unitPageMode === "create" && (
-              <form className="panel form-panel" onSubmit={handleUnitSubmit}>
+              <form className="panel form-panel" onSubmit={guarded(handleUnitSubmit)}>
                 <div className="section-heading">
                   <h2>{editingUnitID ? "Edit room" : "Add rooms"}</h2>
                   <div>
@@ -3936,7 +4008,7 @@ function App() {
               </form>
             )}
             {unitPageMode === "rent" && (
-              <form className="panel form-panel rent-panel" onSubmit={handleContractSubmit}>
+              <form className="panel form-panel rent-panel" onSubmit={guarded(handleContractSubmit)}>
                 <div className="section-heading">
                   <h2>Rent room</h2>
                   <button className="secondary-button" type="button" onClick={() => { setRentUnitID(null); goTo("/rooms"); }}>Back to list</button>
@@ -4127,7 +4199,7 @@ function App() {
         {view === "tenants" && (
           <div className={`panel-grid tenants-workspace ${tenantPageMode}`}>
             {tenantPageMode === "invoice" && (
-              <form className="panel form-panel proforma-panel" onSubmit={handleProformaSubmit}>
+              <form className="panel form-panel proforma-panel" onSubmit={guarded(handleProformaSubmit)}>
                 <div className="section-heading">
                   <h2>Prepare proforma invoice</h2>
                   <button className="secondary-button" type="button" onClick={() => goTo("/tenants")}>
@@ -4179,6 +4251,15 @@ function App() {
                   Payment date
                   <input autoComplete="off" type="date" name="issue_date" value={proformaForm.issue_date} onChange={handleProformaChange} required />
                 </label>
+                <label>
+                  Payment method
+                  <select autoComplete="off" name="payment_method" value={proformaForm.payment_method} onChange={handleProformaChange}>
+                    <option>Bank Transfer</option>
+                    <option>Cash</option>
+                    <option>Mobile Money</option>
+                    <option>Cheque</option>
+                  </select>
+                </label>
                 <button className="primary-button" type="submit">Generate invoice</button>
               </form>
             )}
@@ -4192,7 +4273,7 @@ function App() {
               </button>
             )}
             {(tenantPageMode === "create" || tenantPageMode === "edit") && (
-              <form className="panel form-panel" onSubmit={handleTenantSubmit}>
+              <form className="panel form-panel" onSubmit={guarded(handleTenantSubmit)}>
                 <div className="section-heading">
                   <h2>{tenantPageMode === "edit" ? "Edit tenant" : "Add tenant"}</h2>
                   <button
@@ -4436,7 +4517,7 @@ function App() {
                 const endDate = currentEndDate && period ? localISODate(new Date(currentEndDate.getFullYear(), currentEndDate.getMonth() + period, currentEndDate.getDate())) : "";
                 const addedAmount = (contract?.monthly_rent ?? 0) * period;
                 return (
-                  <form className="panel form-panel contract-upgrade-panel" onSubmit={handleContractUpgradeSubmit}>
+                  <form className="panel form-panel contract-upgrade-panel" onSubmit={guarded(handleContractUpgradeSubmit)}>
                     <div className="upgrade-heading">
                       <h2>Upgrade tenant contract</h2>
                       <p>{tenant?.full_name || tenant?.company_name || "Tenant"} · Room {unit?.number || "-"}</p>
@@ -4458,7 +4539,7 @@ function App() {
                 );
               })()}
               {contractPageMode === "document" && (
-                <form className="panel form-panel signed-contract-panel" onSubmit={handleDocumentSubmit}>
+                <form className="panel form-panel signed-contract-panel" onSubmit={guarded(handleDocumentSubmit)}>
                   <div className="section-heading">
                     <h2>Attach signed contract</h2>
                     <button className="secondary-button" type="button" onClick={() => goTo("/contracts")}>Back to list</button>
@@ -4479,7 +4560,7 @@ function App() {
               )}
               <form
                 className="panel form-panel"
-                onSubmit={handleContractSubmit}
+                onSubmit={guarded(handleContractSubmit)}
               >
                 <div className="section-heading"><h2>{contractPageMode === "edit" ? "Edit contract" : "Add contract"}</h2><button className="secondary-button" type="button" onClick={() => { setEditingContractID(null); setContractForm(defaultContractForm); goTo("/contracts"); }}>Back to list</button></div>
                 <label>
@@ -4489,6 +4570,7 @@ function App() {
                     value={contractForm.tenant_id}
                     onChange={handleContractChange}
                     disabled={contractPageMode === "edit"}
+                    required={contractPageMode !== "edit"}
                   >
                     <option value="">Select tenant</option>
                     {tenants.map((tenant) => (
@@ -4503,11 +4585,12 @@ function App() {
                   <select autoComplete="off"
                     name="unit_id"
                     value={contractForm.unit_id}
-                    onChange={handleContractChange}
+                    onChange={handleContractRoomChange}
                     disabled={contractPageMode === "edit"}
+                    required={contractPageMode !== "edit"}
                   >
                     <option value="">Select room</option>
-                    {units.map((unit) => {
+                    {units.filter((unit) => contractPageMode === "edit" || unit.status === "Vacant").map((unit) => {
                       const building = buildings.find((b) => String(b.id) === String(unit.building_id));
                       return (
                         <option key={unit.id} value={unit.id}>
@@ -4517,6 +4600,26 @@ function App() {
                     })}
                   </select>
                 </label>
+                {contractPageMode !== "edit" && (
+                  <>
+                    <label>Monthly price<input name="monthly_rent" autoComplete="off" inputMode="decimal" value={contractForm.monthly_rent} readOnly /></label>
+                    <div className="inline-fields">
+                      <label>Entry date<input autoComplete="off" type="date" name="start_date" value={contractForm.start_date} onChange={handleContractChange} required /></label>
+                      <label>Period (months)<input autoComplete="off" type="number" min="1" name="period" value={contractForm.period} onChange={handleContractChange} required /></label>
+                    </div>
+                    <div className="inline-fields">
+                      <label>Ending date<input name="end_date" autoComplete="off" type="date" value={calculatedEndDate} readOnly /></label>
+                      <label>Total amount<input name="total_amount" autoComplete="off" value={formatAmount(totalRent)} readOnly /></label>
+                    </div>
+                    <div className="inline-fields">
+                      <label>Prepaid amount<input onFocus={(event) => event.target.select()} autoComplete="off" inputMode="decimal" name="prepaid_amount" value={contractForm.prepaid_amount} onChange={(event) => setContractForm((current) => ({ ...current, prepaid_amount: formatAmount(event.target.value) }))} /><small className="field-help">If customer pays now, put amount here. (0 = no payment)</small></label>
+                      <label>Balance<input name="balance" autoComplete="off" value={formatAmount(balanceAmount)} readOnly /></label>
+                    </div>
+                    <label>Payment date<input autoComplete="off" type="date" name="payment_date" value={contractForm.payment_date} onChange={handleContractChange} required /></label>
+                  </>
+                )}
+                {contractPageMode === "edit" && (
+                  <>
                 <div className="inline-fields">
                   <label>
                     Contract type
@@ -4578,23 +4681,7 @@ function App() {
                     }
                   />
                 </label>
-                {contractPageMode === "create" && (
-                  <label>
-                    Prepaid amount
-                    <input onFocus={(event) => event.target.select()} autoComplete="off"
-                      inputMode="decimal"
-                      name="prepaid_amount"
-                      value={contractForm.prepaid_amount}
-                      onChange={(event) => setContractForm((current) => ({ ...current, prepaid_amount: formatAmount(event.target.value) }))}
-                    />
-                    <small className="field-help">Amount received now. Enter 0 when there is no prepayment.</small>
-                  </label>
-                )}
-                {contractPageMode === "create" && (
-                  <label>
-                    Payment date
-                    <input autoComplete="off" type="date" name="payment_date" value={contractForm.payment_date} onChange={handleContractChange} required />
-                  </label>
+                  </>
                 )}
                 <div className="inline-fields">
                   <label>
@@ -4688,7 +4775,7 @@ function App() {
               const tenant = tenants.find((item) => String(item.id) === String(invoice?.tenant_id));
               const unit = units.find((item) => String(item.id) === String(invoice?.unit_id));
               const balance = invoice ? Math.max(0, invoice.amount - invoicePaidAmount(invoice.id)) : 0;
-              return <form className="panel form-panel invoice-payment-panel" onSubmit={handlePaymentSubmit}>
+              return <form className="panel form-panel invoice-payment-panel" onSubmit={guarded(handlePaymentSubmit)}>
                 <div className="section-heading"><h2>Record invoice payment</h2><button className="secondary-button" type="button" onClick={() => { setPayingInvoiceID(null); setPaymentForm(defaultPaymentForm); goTo("/invoices"); }}>Back to invoices</button></div>
                 <div className="payment-context">
                   <div><span>Customer</span><strong>{tenant?.full_name || tenant?.company_name || "-"}</strong></div>
@@ -4735,7 +4822,7 @@ function App() {
         {view === "payments" && (
           <div className={`payments-workspace ${paymentPageMode}`}>
             {paymentPageMode === "list" && <button className="secondary-button payments-add-button" type="button" onClick={() => goTo("/payments/new")}>+ Record payment</button>}
-            {paymentPageMode === "create" && <form className="panel form-panel payment-entry-panel" onSubmit={handlePaymentSubmit}>
+            {paymentPageMode === "create" && <form className="panel form-panel payment-entry-panel" onSubmit={guarded(handlePaymentSubmit)}>
               <div className="section-heading"><h2>Record payment</h2><button className="secondary-button" type="button" onClick={() => { setPaymentTenantID(""); setPaymentForm(defaultPaymentForm); goTo("/payments"); }}>Back to list</button></div>
               <label>
                 Customer
@@ -4864,7 +4951,7 @@ function App() {
         {view === "expenses" && (
           <div className={`payments-workspace ${expenseEntryMode}`}>
             {expenseEntryMode === "list" && <button className="secondary-button payments-add-button" type="button" onClick={() => goTo("/expenses/new")}>+ Record expense</button>}
-            {expenseEntryMode === "create" && <form className="panel form-panel payment-entry-panel" onSubmit={handleExpenseSubmit}>
+            {expenseEntryMode === "create" && <form className="panel form-panel payment-entry-panel" onSubmit={guarded(handleExpenseSubmit)}>
               <div className="section-heading"><h2>Record expense</h2><button className="secondary-button" type="button" onClick={() => { setExpenseForm(defaultExpenseForm); goTo("/expenses"); }}>Back to list</button></div>
               {selectedBuildingID === "hq" && <label>Building<select name="building_id" autoComplete="off" value={expenseForm.building_id} onChange={(event) => setExpenseForm((current) => ({ ...current, building_id: event.target.value }))} required><option value="">Select building</option>{buildings.map((building) => <option key={building.id} value={building.id}>{building.name}</option>)}</select></label>}
               <label>Category<select name="category_id" autoComplete="off" value={expenseForm.category_id} onChange={(event) => setExpenseForm((current) => ({ ...current, category_id: event.target.value }))} required><option value="">Select category</option>{expenseCategories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
@@ -4895,7 +4982,7 @@ function App() {
           <div className="panel-grid sms-page">
             {smsTab === "auto" && (
               <>
-            <form className="panel form-panel" onSubmit={saveSmsSettings}>
+            <form className="panel form-panel" onSubmit={guarded(saveSmsSettings)}>
               <h2>Automatic messages</h2>
               <p className="statement-meta">
                 Receipts, rent reminders and lease-expiry notices. They are off by default so old records are never texted by mistake.
@@ -4932,11 +5019,11 @@ function App() {
                 <form
                   key={`${template.kind}-${template.body}`}
                   className="form-panel"
-                  onSubmit={(event) => {
+                  onSubmit={guarded(async (event) => {
                     event.preventDefault();
-                    const body = new FormData(event.currentTarget).get("body");
-                    void saveSmsTemplate(template, String(body ?? ""));
-                  }}
+                    const body = new FormData(event.currentTarget as HTMLFormElement).get("body");
+                    await saveSmsTemplate(template, String(body ?? ""));
+                  })}
                 >
                   <label>
                     {template.label}
@@ -4951,7 +5038,7 @@ function App() {
             )}
             {smsTab === "notice" && (
               <>
-            <form className="panel form-panel" onSubmit={sendNotice}>
+            <form className="panel form-panel" onSubmit={guarded(sendNotice)}>
               <h2>Send notice</h2>
               {!smsEnabled && (
                 <p className="form-error">SMS is not configured. Set NEXTSMS_URL, NEXTSMS_API_TOKEN and NEXTSMS_SENDER_ID on the server.</p>
@@ -5051,7 +5138,7 @@ function App() {
 
         {view === "settings" && (
           <div className="panel-grid">
-            <form className="panel form-panel" onSubmit={handleProfileSubmit}>
+            <form className="panel form-panel" onSubmit={guarded(handleProfileSubmit)}>
               <h2>Profile</h2>
               <label>
                 Full name
@@ -5076,7 +5163,7 @@ function App() {
                 Save profile
               </button>
             </form>
-            <form className="panel form-panel" onSubmit={handlePasswordSubmit}>
+            <form className="panel form-panel" onSubmit={guarded(handlePasswordSubmit)}>
               <h2>Change password</h2>
               <label>
                 Current password

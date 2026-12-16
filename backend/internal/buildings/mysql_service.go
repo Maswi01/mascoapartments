@@ -153,6 +153,13 @@ func (s *MySQLService) CreateUnit(unit Unit) (*Unit, error) {
 	if unit.BuildingID == 0 || unit.Number == "" || unit.Type == "" {
 		return nil, errors.New("building id, unit number, and unit type are required")
 	}
+	var existing int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM units WHERE building_id = ? AND unit_number = ?`, unit.BuildingID, unit.Number).Scan(&existing); err != nil {
+		return nil, fmt.Errorf("check unit number: %w", err)
+	}
+	if existing > 0 {
+		return nil, errors.New("a room with this number already exists in this building")
+	}
 	unit.CreatedAt = time.Now()
 	unit.UpdatedAt = unit.CreatedAt
 	unit.Status = "Vacant"
@@ -310,6 +317,15 @@ func (s *MySQLService) DeleteTenant(id uint64) error {
 func (s *MySQLService) CreateContract(contract Contract) (*Contract, error) {
 	if contract.UnitID == 0 || contract.TenantID == 0 || contract.ContractType == "" {
 		return nil, errors.New("unit id, tenant id, and contract type are required")
+	}
+	if contract.Status == "" || contract.Status == "Active" {
+		var active int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM contracts WHERE unit_id = ? AND status = 'Active'`, contract.UnitID).Scan(&active); err != nil {
+			return nil, fmt.Errorf("check room contracts: %w", err)
+		}
+		if active > 0 {
+			return nil, errors.New("this room already has an active contract")
+		}
 	}
 	contract.CreatedAt = time.Now()
 	contract.UpdatedAt = contract.CreatedAt
