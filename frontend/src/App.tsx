@@ -138,6 +138,7 @@ const defaultProformaForm = {
 
 const defaultContractUpgradeForm = {
   period: "",
+  use_room_rent: false,
   prepaid_amount: "0",
   payment_date: new Date().toISOString().slice(0, 10),
 };
@@ -1466,18 +1467,20 @@ function App() {
     const contract = contracts.find((item) => item.id === upgradingContractID);
     if (!contract) return;
     const period = Math.max(1, Number(contractUpgradeForm.period) || 1);
+    const roomRent = units.find((item) => String(item.id) === String(contract.unit_id))?.base_rent;
+    const monthlyRent = contractUpgradeForm.use_room_rent && roomRent ? roomRent : contract.monthly_rent;
     const currentEndDate = new Date(`${dateOnly(contract.end_date)}T00:00:00`);
     const endDate = localISODate(new Date(currentEndDate.getFullYear(), currentEndDate.getMonth() + period, currentEndDate.getDate()));
     const response = await apiFetch(`/contracts/${contract.id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...contract, end_date: endDate, status: "Active" }),
+      body: JSON.stringify({ ...contract, monthly_rent: monthlyRent, end_date: endDate, status: "Active" }),
     });
     if (!response.ok) {
       await showRequestError(response, "Could not upgrade contract.");
       return;
     }
-    const addedAmount = contract.monthly_rent * period;
+    const addedAmount = monthlyRent * period;
     const invoiceResponse = await apiFetch("/invoices", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -4527,7 +4530,10 @@ function App() {
                 const period = Number(contractUpgradeForm.period) || 0;
                 const currentEndDate = contract?.end_date ? new Date(`${dateOnly(contract.end_date)}T00:00:00`) : null;
                 const endDate = currentEndDate && period ? localISODate(new Date(currentEndDate.getFullYear(), currentEndDate.getMonth() + period, currentEndDate.getDate())) : "";
-                const addedAmount = (contract?.monthly_rent ?? 0) * period;
+                const roomRent = unit?.base_rent ?? 0;
+                const rentChanged = roomRent > 0 && roomRent !== (contract?.monthly_rent ?? 0);
+                const effectiveRent = contractUpgradeForm.use_room_rent && roomRent > 0 ? roomRent : (contract?.monthly_rent ?? 0);
+                const addedAmount = effectiveRent * period;
                 return (
                   <form className="panel form-panel contract-upgrade-panel" onSubmit={guarded(handleContractUpgradeSubmit)}>
                     <div className="upgrade-heading">
@@ -4536,7 +4542,10 @@ function App() {
                     </div>
                     <div className="upgrade-form-grid">
                       <label><span>Room</span><input name="unit" autoComplete="off" value={unit?.number || ""} readOnly /></label>
-                      <label><span>Monthly price</span><input name="monthly_price" autoComplete="off" value={formatAmount(contract?.monthly_rent ?? 0)} readOnly /></label>
+                      <label><span>Monthly price</span><input name="monthly_price" autoComplete="off" value={formatAmount(effectiveRent)} readOnly /></label>
+                      {rentChanged && (
+                        <label><span>Rent</span><span className="upgrade-control"><select autoComplete="off" name="use_room_rent" value={contractUpgradeForm.use_room_rent ? "room" : "contract"} onChange={(event) => setContractUpgradeForm((current) => ({ ...current, use_room_rent: event.target.value === "room" }))}><option value="contract">Keep contract rent ({formatAmount(contract?.monthly_rent ?? 0)})</option><option value="room">Use current room rent ({formatAmount(roomRent)})</option></select><small className="field-help">Room rent changed since this contract was made.</small></span></label>
+                      )}
                       <label><span>Entry date</span><input name="start_date" autoComplete="off" value={dateOnly(contract?.start_date || "")} readOnly /></label>
                       <label><span>Current ending date</span><input name="current_end_date" autoComplete="off" value={dateOnly(contract?.end_date || "")} readOnly /></label>
                       <label><span>Add period (months)</span><select autoComplete="off" name="period" value={contractUpgradeForm.period} onChange={(event) => setContractUpgradeForm((current) => ({ ...current, period: event.target.value }))} required><option value="">Select months</option>{Array.from({ length: 24 }, (_, index) => <option key={index + 1} value={index + 1}>{index + 1} {index === 0 ? "month" : "months"}</option>)}</select></label>
